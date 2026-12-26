@@ -1,12 +1,14 @@
 # Family goals 2027
 
-A goal tracker for the family. Every goal belongs to one person, the couple or the whole family, and has a plan: steps to complete, with a percentage that rises as they are ticked off.
+A goal tracker for the family. Every goal belongs to one person or the whole family, and has a plan: steps to complete, with a percentage that rises as they are ticked off.
 
 - **List**: what is up next, every goal with its steps, search, filters and badges
 - **Calendar**: due dates, step dates and weekly rhythms, with ticking off by day
 - **Process**: Idea → Planned → In progress → Done, by dragging or with buttons. Each stage has an entry rule
 
-Steps (+15 m), check-ins (+5 m) and finished goals (+50, 100 or 200 m) climb a 2,027 m mountain. Finishing a goal sets off confetti.
+A goal has a due date or is ongoing
+
+Steps (+15 m), check-ins (+5 m) and finished goals (+100 m) climb a 2,027 m mountain. Finishing a goal sets off confetti.
 
 ## Run it
 

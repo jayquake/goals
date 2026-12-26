@@ -3,13 +3,12 @@
 (function (root) {
   const STAGES = [
     { id: 'idea', name: 'Idea', rule: 'Anything worth considering' },
-    { id: 'planned', name: 'Planned', rule: 'Needs a due date' },
+    { id: 'planned', name: 'Planned', rule: 'Needs a due date, or is ongoing' },
     { id: 'doing', name: 'In progress', rule: 'Needs a step or a weekly rhythm' },
     { id: 'done', name: 'Done', rule: 'Needs every step ticked' },
   ];
   const AREAS = ['Health', 'Money', 'Career', 'Home', 'Learning', 'People', 'Adventure'];
-  const SIZES = { S: { name: 'Small', points: 50 }, M: { name: 'Medium', points: 100 }, L: { name: 'Large', points: 200 } };
-  const STEP_POINTS = 15, CHECKIN_POINTS = 5, SUMMIT = 2027;
+  const GOAL_POINTS = 100, STEP_POINTS = 15, CHECKIN_POINTS = 5, SUMMIT = 2027;
   const CAMPS = [
     { at: 0, name: 'Valley' }, { at: 250, name: 'Treeline' }, { at: 600, name: 'Alpine hut' },
     { at: 1050, name: 'Ridge' }, { at: 1550, name: 'High camp' }, { at: SUMMIT, name: 'Summit' },
@@ -54,12 +53,11 @@
       .map(([sid, s]) => ({ id: sid, text: s.text, due: date(s.due), done: date(s.done), order: Number(s.order) || 0 }))
       .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     return {
-      id, title: text(raw.title) || 'Untitled goal', why: text(raw.why),
-      who: text(raw.who) || 'family', // 'family', 'couple' or a person's id
+      id, title: text(raw.title) || 'Untitled goal',
+      who: raw.who === 'couple' ? 'family' : text(raw.who) || 'family', // 'family' or a person's id; 'couple' is from an older version
       area: AREAS.includes(raw.area) ? raw.area : '',
-      size: Object.hasOwn(SIZES, raw.size) ? raw.size : 'M',
       stage: STAGES.some(s => s.id === raw.stage) ? raw.stage : 'idea',
-      start: date(raw.start), due: date(raw.due), doneOn: date(raw.doneOn),
+      start: date(raw.start), due: raw.ongoing === true ? '' : date(raw.due), ongoing: raw.ongoing === true, doneOn: date(raw.doneOn),
       days: Array.isArray(raw.days) ? [...new Set(raw.days)].filter(d => Number.isInteger(d) && d >= 0 && d < 7).sort() : [],
       checkins: Object.entries(isObject(raw.checkins) ? raw.checkins : {}).filter(([d, on]) => on === true && isDate(d)).map(([d]) => d).sort(),
       steps, created: Number(raw.created) || 0, raw,
@@ -72,7 +70,7 @@
   function blocker(goal, stage) {
     const to = stageIndex(stage);
     if (to <= stageIndex(goal.stage)) return '';
-    if (to >= 1 && !goal.due) return 'Add a due date first.';
+    if (to >= 1 && !goal.due && !goal.ongoing) return 'Add a due date or choose Ongoing first.';
     if (to >= 2 && !goal.steps.length && !goal.days.length) return 'Add a step or a weekly rhythm first.';
     const open = goal.steps.filter(s => !s.done).length;
     if (to >= 3 && open) return `Tick the last ${open === 1 ? 'step' : open + ' steps'} first.`;
@@ -92,14 +90,12 @@
   const percent = g => Math.floor(progress(g) * 100 + 1e-9);
 
   function normalizePerson(id, raw) {
-    return { id, name: (typeof raw.name === 'string' && raw.name.trim()) || 'No name', partner: raw.partner === true, order: Number(raw.order) || 0 };
+    return { id, name: (typeof raw.name === 'string' && raw.name.trim()) || 'No name', order: Number(raw.order) || 0 };
   }
-  // Family, couple, then each person, with the average progress of their goals.
+  // The family, then each person, with the average progress of their goals.
   function groups(goals, people) {
-    const partners = people.filter(p => p.partner).map(p => p.name);
     return [
       { id: 'family', name: 'Family' },
-      { id: 'couple', name: 'Couple', note: partners.join(' and ') },
       ...people.map(p => ({ id: p.id, name: p.name })),
     ].map(x => {
       const own = goals.filter(g => g.who === x.id);
@@ -112,7 +108,7 @@
   const points = goals => goals.reduce((sum, g) => sum
     + g.steps.filter(s => s.done).length * STEP_POINTS
     + g.checkins.length * CHECKIN_POINTS
-    + (g.stage === 'done' ? SIZES[g.size].points : 0), 0);
+    + (g.stage === 'done' ? GOAL_POINTS : 0), 0);
 
   function camp(total) {
     const i = CAMPS.findLastIndex(c => total >= c.at);
@@ -145,7 +141,7 @@
       { name: 'Four in a row', need: 4, have: best, unit: 'weeks in a row' },
       { name: 'Quarter streak', need: 13, have: best, unit: 'weeks in a row' },
       { name: 'Regular', need: 50, have: goals.reduce((n, g) => n + g.checkins.length, 0), unit: 'check-ins' },
-      { name: 'Better together', need: 3, have: done.filter(g => g.who === 'family' || g.who === 'couple').length, unit: 'shared goals done' },
+      { name: 'Better together', need: 3, have: done.filter(g => g.who === 'family').length, unit: 'family goals done' },
     ].map(b => ({ ...b, have: Math.min(b.have, b.need), earned: b.have >= b.need }));
   }
 
@@ -202,14 +198,14 @@
     const out = [], compact = d => d.replace(/-/g, '');
     for (const g of goals) {
       const who = ` (${nameOf(g.who)})`, mark = on => (on ? 'Done: ' : '');
-      if (g.due) out.push({ key: g.id, date: g.due, rule: '', summary: (mark(g.stage === 'done') || 'Goal due: ') + g.title + who, note: g.why });
+      if (g.due) out.push({ key: g.id, date: g.due, rule: '', summary: (mark(g.stage === 'done') || 'Goal due: ') + g.title + who, note: '' });
       for (const s of g.steps) if (s.due) out.push({ key: `${g.id}_${s.id}`, date: s.due, rule: '', summary: mark(s.done) + s.text + who, note: 'Step for: ' + g.title });
       if (g.stage === 'idea' || !g.days.length) continue;
       const until = g.stage === 'done' ? g.doneOn : g.due || '2027-12-31';
       let d = rhythmStart(g);
       while (!g.days.includes(weekday(d))) d = addDays(d, 1); // the first event must fall on a rhythm day
       const by = g.days.map(x => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][x]).join(',');
-      if (d <= until) out.push({ key: g.id + '_rhythm', date: d, rule: `RRULE:FREQ=WEEKLY;BYDAY=${by};UNTIL=${compact(until)}`, summary: g.title + who, note: g.why });
+      if (d <= until) out.push({ key: g.id + '_rhythm', date: d, rule: `RRULE:FREQ=WEEKLY;BYDAY=${by};UNTIL=${compact(until)}`, summary: g.title + who, note: '' });
     }
     return out;
   }
@@ -222,7 +218,7 @@
     return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
   }
 
-  const api = { STAGES, AREAS, SIZES, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
+  const api = { STAGES, AREAS, GOAL_POINTS, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
     merge, inverse, normalize, stageIndex, blocker, progress, percent, normalizePerson, groups, points, camp, streak, bestStreak, badges, hasSession, itemsOn, upNext, monthGrid, calendarEvents, toICS };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(globalThis);

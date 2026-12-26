@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Family goals 2027</title>
-<meta name="claude:search" content="A family goal tracker for 2027. Add goals for one person, the couple or the whole family, plan the steps to complete, and follow them as a list, a calendar and a process board. Ticking things off climbs a mountain drawn like a vintage ski poster, with streaks, badges and confetti. Also a habit tracker, resolutions list or kanban board.">
+<meta name="claude:search" content="A family goal tracker for 2027. Add goals for one person or the whole family, plan the steps to complete, and follow them as a list, a calendar and a process board. Ticking things off climbs a mountain drawn like a vintage ski poster, with streaks, badges and confetti. Also a habit tracker, resolutions list or kanban board.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
@@ -55,16 +55,14 @@
 <dialog id="edit" aria-labelledby="edit-title">
   <form id="form" novalidate>
     <h2 id="edit-title">New goal</h2>
-    <div id="presets"></div>
     <label class="wide">Goal<input id="e-title" maxlength="120" autocomplete="off"></label>
-    <label class="wide">Why it matters<textarea id="e-why" rows="2" maxlength="600"></textarea></label>
     <div class="fields">
       <label>Whose goal<select id="e-who"></select></label>
       <label>Area<select id="e-area"></select></label>
       <label>Start<input type="date" id="e-start"></label>
       <label>Due<input type="date" id="e-due"></label>
-      <label>Size<select id="e-size"></select></label>
     </div>
+    <label class="check"><input type="checkbox" id="e-ongoing">Ongoing, no due date</label>
     <fieldset><legend>Weekly rhythm, if it has one</legend><div id="e-days"></div></fieldset>
     <fieldset><legend>Plan: steps to complete</legend><div id="e-steps"></div><button type="button" data-act="step-row">Add a step</button></fieldset>
     <p id="e-error" class="error" role="alert"></p>
@@ -75,7 +73,7 @@
 <dialog id="family" aria-labelledby="family-title">
   <form id="family-form" novalidate>
     <h2 id="family-title">Your family</h2>
-    <p>Add everyone who has goals. Tick “partner” for the two people that couple goals belong to.</p>
+    <p>Add everyone who has goals of their own. Family goals belong to all of you.</p>
     <div id="people"></div>
     <button type="button" data-act="person-row">Add a person</button>
     <p id="f-error" class="error" role="alert"></p>

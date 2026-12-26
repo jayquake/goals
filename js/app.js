@@ -6,15 +6,7 @@
   const short = d => fmt(d, { month: 'short', day: 'numeric', ...(d.startsWith('2027') ? {} : { year: 'numeric' }) });
   const long = d => fmt(d, { weekday: 'long', month: 'long', day: 'numeric' });
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const COLORS = ['light-dark(#b8560b,#ffab66)', 'light-dark(#7b3f98,#d9a5f0)', 'light-dark(#2f6db5,#8fc1ff)', 'light-dark(#8a6a00,#ecc94b)', 'light-dark(#a8326e,#ff9ac6)', 'light-dark(#4a5f3a,#b3d39a)'];
-  const PRESETS = [
-    { title: 'Run a 10K', area: 'Health', size: 'M', due: '2027-06-12', days: [2, 4, 6], steps: ['Pick a race and sign up', 'Run 3 km without stopping', 'Run 5 km', 'Run 8 km', 'Race day'] },
-    { title: 'Save a three-month cushion', area: 'Money', size: 'L', due: '2027-12-15', days: [], steps: ['Add up one month of costs', 'Open a separate savings account', 'Set up an automatic transfer', 'Reach one month', 'Reach three months'] },
-    { title: 'Read 12 books', area: 'Learning', size: 'M', due: '2027-12-31', days: [0, 1, 2, 3, 4], steps: ['Choose the first three', 'Finish 3', 'Finish 6', 'Finish 9', 'Finish 12'] },
-    { title: 'Take a family trip', area: 'Adventure', size: 'L', due: '2027-08-15', days: [], steps: ['Agree on the place', 'Set a budget', 'Book travel', 'Book somewhere to stay', 'Go'] },
-    { title: 'A date night every week', area: 'People', size: 'M', due: '2027-12-31', days: [5], steps: [], who: 'couple' },
-    { title: 'Declutter the house', area: 'Home', size: 'M', due: '2027-04-30', days: [6], steps: ['Kitchen', 'Bedrooms', 'Closets', 'Garage or storage', 'Donate or sell the rest'] },
-  ];
+  const COLORS = ['light-dark(#0f7284,#6fd0e0)', 'light-dark(#b8560b,#ffab66)', 'light-dark(#7b3f98,#d9a5f0)', 'light-dark(#2f6db5,#8fc1ff)', 'light-dark(#8a6a00,#ecc94b)', 'light-dark(#a8326e,#ff9ac6)', 'light-dark(#4a5f3a,#b3d39a)'];
 
   let goals = [], people = [], loaded = false, undo = null, toastTimer;
   const now = () => L.today();
@@ -23,8 +15,8 @@
   const form = { id: null, days: [], steps: [], people: [] };
 
   const byId = id => goals.find(g => g.id === id);
-  const color = who => (who === 'family' ? 'var(--red)' : who === 'couple' ? 'light-dark(#0f7284,#6fd0e0)' : COLORS[Math.max(0, people.findIndex(p => p.id === who)) % COLORS.length]);
-  const whoName = who => (who === 'family' ? 'Family' : who === 'couple' ? 'Couple' : people.find(p => p.id === who)?.name || 'Former member');
+  const color = who => (who === 'family' ? 'var(--red)' : COLORS[Math.max(0, people.findIndex(p => p.id === who)) % COLORS.length]);
+  const whoName = who => (who === 'family' ? 'Family' : people.find(p => p.id === who)?.name || 'Former member');
   const shown = () => goals.filter(g => !ui.who || g.who === ui.who);
 
   /* ---- saving, with undo ---- */
@@ -90,7 +82,7 @@
   }
   function drawGroups() {
     const all = L.groups(goals, people);
-    $('groups').innerHTML = all.map(x => `<button data-act="who" id="who-${esc(x.id)}" data-id="${esc(x.id)}" aria-pressed="${ui.who === x.id}"><b><span>${esc(x.name)}</span>${x.total ? x.percent + '%' : ''}</b>${meter(x.percent, color(x.id))}<small>${x.total ? `${x.done} of ${x.total} done` : 'No goals yet'}${x.note ? ', ' + esc(x.note) : ''}</small></button>`).join('')
+    $('groups').innerHTML = all.map(x => `<button data-act="who" id="who-${esc(x.id)}" data-id="${esc(x.id)}" aria-pressed="${ui.who === x.id}"><b><span>${esc(x.name)}</span>${x.total ? x.percent + '%' : ''}</b>${meter(x.percent, color(x.id))}<small>${x.total ? `${x.done} of ${x.total} done` : 'No goals yet'}</small></button>`).join('')
       + `<button class="edit" id="edit-family" data-act="family">${people.length ? 'Edit family' : 'Add family members'}</button>`;
   }
   function goalRow(g) {
@@ -100,25 +92,24 @@
     return `<article class="goal"><div class="row">
       <button class="open" id="open-${id}" data-act="open" data-id="${id}" aria-expanded="${open}"><h3>${esc(g.title)}</h3><small><i class="dot" style="--c:${color(g.who)}"></i>${esc(whoName(g.who))}${g.area ? ', ' + esc(g.area) : ''}</small></button>
       <div class="prog"><b>${pct}%</b> <span class="soft">${plan}</span>${meter(pct, color(g.who))}</div>
-      <div class="when ${late ? 'error' : 'soft'}">${g.stage === 'done' && g.doneOn ? 'Done ' + short(g.doneOn) : g.due ? (late ? 'Late, ' : 'Due ') + short(g.due) : 'No due date'}</div>
+      <div class="when ${late ? 'error' : 'soft'}">${g.stage === 'done' && g.doneOn ? 'Done ' + short(g.doneOn) : g.due ? (late ? 'Late, ' : 'Due ') + short(g.due) : g.ongoing ? 'Ongoing' : 'No due date'}</div>
       <select class="stage" id="stage-${id}" data-id="${id}" data-change="stage" aria-label="Stage of ${esc(g.title)}">${L.STAGES.map(s => `<option value="${s.id}" ${s.id === g.stage ? 'selected' : ''}>${s.name}</option>`).join('')}</select>
       <button class="ed" id="edit-${id}" data-act="edit" data-id="${id}">Edit</button></div>
-      ${open ? `<div class="plan">${g.why ? `<p class="soft">${esc(g.why)}</p>` : ''}<h3>Steps to complete</h3><ul class="steps">${g.steps.map(s => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" id="s-${id}-${esc(s.id)}" data-act="tick-step" data-id="${id}" data-step="${esc(s.id)}" ${s.done ? 'checked' : ''} aria-label="${esc(s.text)}"><span>${esc(s.text)}</span>${s.due ? `<small>${short(s.due)}</small>` : ''}</li>`).join('')}</ul>
+      ${open ? `<div class="plan"><h3>Steps to complete</h3><ul class="steps">${g.steps.map(s => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" id="s-${id}-${esc(s.id)}" data-act="tick-step" data-id="${id}" data-step="${esc(s.id)}" ${s.done ? 'checked' : ''} aria-label="${esc(s.text)}"><span>${esc(s.text)}</span>${s.due ? `<small>${short(s.due)}</small>` : ''}</li>`).join('')}</ul>
         <form class="add" data-id="${id}"><input id="add-${id}" data-draft="${id}" value="${esc(ui.drafts[g.id] || '')}" maxlength="200" placeholder="${g.steps.length ? 'Next step' : 'What is the first step?'}" aria-label="New step for ${esc(g.title)}"><button>Add step</button></form>
         ${g.stage !== 'done' && !L.blocker(g, 'done') && L.progress(g) > 0 ? `<button class="finish ${pct === 100 ? 'primary' : ''}" data-act="finish" data-id="${id}">Mark goal done</button>` : ''}</div>` : ''}</article>`;
   }
-  const presetButtons = () => PRESETS.map((p, i) => `<button type="button" data-act="preset" data-i="${i}">${esc(p.title)}</button>`).join('');
 
   function drawList() {
     const next = L.upNext(shown(), now());
     $('upnext').innerHTML = next.length ? `<h2>Up next</h2><ul>${next.slice(0, 6).map(x => itemRow(x, true)).join('')}</ul>${next.length > 6 ? `<p class="soft">And ${next.length - 6} more on the <a href="#calendar">calendar</a></p>` : ''}` : '';
     const q = $('q').value.trim().toLowerCase(), stage = $('f-stage').value, area = $('f-area').value;
     const sorts = { due: (a, b) => (a.stage === 'done') - (b.stage === 'done') || (a.due || '9999').localeCompare(b.due || '9999'), progress: (a, b) => L.progress(b) - L.progress(a), title: (a, b) => a.title.localeCompare(b.title), created: (a, b) => b.created - a.created };
-    const rows = shown().filter(g => (!stage || g.stage === stage) && (!area || g.area === area) && (!q || [g.title, g.why, ...g.steps.map(s => s.text)].join('\n').toLowerCase().includes(q))).sort(sorts[$('f-sort').value]);
+    const rows = shown().filter(g => (!stage || g.stage === stage) && (!area || g.area === area) && (!q || [g.title, ...g.steps.map(s => s.text)].join('\n').toLowerCase().includes(q))).sort(sorts[$('f-sort').value]);
     document.querySelector('.tools').hidden = !goals.length;
     $('goals').innerHTML = rows.length ? rows.map(goalRow).join('')
       : !loaded ? '' : goals.length ? '<p class="empty">No goals match. Clear the search or pick someone else above.</p>'
-      : `<div class="empty"><h2>What should 2027 be about?</h2><p>Write your own goal, or start from one of these and change anything. Each one comes with its steps already planned.</p><div class="chips">${presetButtons()}</div></div>`;
+      : `<div class="empty"><h2>What should 2027 be about?</h2><p>Add the first goal, for one of you or the whole family, and plan the steps to complete it.</p><button class="primary" data-act="new">Add your first goal</button></div>`;
     $('badges').innerHTML = goals.length ? `<h2>Badges</h2><ul>${L.badges(goals).map(b => `<li class="${b.earned ? 'earned' : ''}"><svg viewBox="0 0 54 54" aria-hidden="true"><circle class="patch" cx="27" cy="27" r="25"/><path class="peak" d="M9 38L23 16L30 27L34 22L45 38Z"/></svg><span>${b.name}<small>${b.earned ? 'Earned' : `${b.have} of ${b.need} ${b.unit}`}</small></span></li>`).join('')}</ul>` : '';
   }
 
@@ -142,7 +133,7 @@
       const own = list.filter(g => g.stage === s.id);
       return `<section class="col" data-stage="${s.id}"><header><h2>${s.name}<span>${own.length}</span></h2><p>${s.rule}</p></header>${own.map(g => {
         const id = esc(g.id), pct = L.percent(g), prev = L.STAGES[i - 1], next = L.STAGES[i + 1];
-        return `<article class="gcard" draggable="true" data-id="${id}"><button class="open" id="card-${id}" data-act="edit" data-id="${id}"><h3>${esc(g.title)}</h3><small><i class="dot" style="--c:${color(g.who)}"></i>${esc(whoName(g.who))}${g.due ? ', due ' + short(g.due) : ''}</small></button><div class="prog"><b>${pct}%</b>${meter(pct, color(g.who))}</div>
+        return `<article class="gcard" draggable="true" data-id="${id}"><button class="open" id="card-${id}" data-act="edit" data-id="${id}"><h3>${esc(g.title)}</h3><small><i class="dot" style="--c:${color(g.who)}"></i>${esc(whoName(g.who))}${g.due ? ', due ' + short(g.due) : g.ongoing ? ', ongoing' : ''}</small></button><div class="prog"><b>${pct}%</b>${meter(pct, color(g.who))}</div>
           <div class="moves">${prev ? `<button id="back-${id}" data-act="move" data-id="${id}" data-stage="${prev.id}" aria-label="Move back to ${prev.name}">Back</button>` : ''}${next ? `<button id="next-${id}" data-act="move" data-id="${id}" data-stage="${next.id}">${next.id === 'done' ? 'Finish' : 'Move to ' + next.name.toLowerCase()}</button>` : ''}</div></article>`;
       }).join('') || `<p class="soft">${i ? 'Move a goal here when it is ready.' : 'New goals without a due date start here.'}</p>`}</section>`;
     }).join('')}</div>`;
@@ -165,11 +156,11 @@
 
   /* ---- celebration ---- */
   function celebrate(g) {
-    const shared = g.who === 'family' || g.who === 'couple', partners = people.filter(p => p.partner).map(p => p.name);
+    const shared = g.who === 'family';
     $('party').className = shared ? 'big' : '';
-    $('party-who').textContent = g.who === 'family' ? 'The whole family did it' : g.who === 'couple' ? `${partners.length === 2 ? partners.join(' and ') : 'You two'} did it together` : `${whoName(g.who)} did it`;
+    $('party-who').textContent = shared ? 'The whole family did it' : `${whoName(g.who)} did it`;
     $('party-title').textContent = g.title;
-    $('party-points').textContent = `+${L.SIZES[g.size].points} m up the mountain`;
+    $('party-points').textContent = `+${L.GOAL_POINTS} m up the mountain`;
     const paint = ['#fbe9b4', '#6cc3d3', '#fff', '#e0342b', '#f2a93b', '#2c5f97'], r = n => Math.random() * n;
     $('confetti').innerHTML = Array.from({ length: shared ? 160 : 70 }, (_, i) => `<i style="left:${r(100)}%;background:${paint[i % 6]};--x:${r(160) - 80}px;--r:${r(1400) - 700}deg;animation-duration:${2.2 + r(2.4)}s;animation-delay:${r(shared ? 1.6 : 0.7)}s"></i>`).join('');
     for (const d of document.querySelectorAll('dialog[open]')) if (d.id !== 'party') return; // never cover someone's half-written form
@@ -184,12 +175,10 @@
     form.id = id || null; form.days = [...(f.days || [])]; form.steps = (f.steps || []).map(s => ({ ...s }));
     if (!form.steps.length && !id) form.steps = [{ text: '', due: '' }];
     $('edit-title').textContent = id ? 'Edit goal' : 'New goal';
-    $('presets').innerHTML = id ? '' : `<div class="chips">${presetButtons()}</div>`;
-    $('e-title').value = f.title || ''; $('e-why').value = f.why || ''; $('e-start').value = f.start || ''; $('e-due').value = f.due || '';
-    const who = f.who || ui.who || 'family', known = [['family', 'Family'], ['couple', 'Couple'], ...people.map(p => [p.id, p.name])];
+    $('e-title').value = f.title || ''; $('e-start').value = f.start || ''; $('e-due').value = f.due || ''; $('e-ongoing').checked = !!f.ongoing; $('e-due').disabled = !!f.ongoing;
+    const who = f.who || ui.who || 'family', known = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
     $('e-who').innerHTML = options(known.some(k => k[0] === who) ? known : [...known, [who, whoName(who)]], who);
     $('e-area').innerHTML = options([['', 'None'], ...L.AREAS.map(a => [a, a])], f.area || '');
-    $('e-size').innerHTML = options(Object.entries(L.SIZES).map(([k, s]) => [k, `${s.name}, +${s.points} m`]), f.size || 'M');
     $('e-delete').hidden = !id; $('e-error').textContent = '';
     drawDays(); drawSteps();
   }
@@ -198,43 +187,44 @@
     fillForm(g, id); $('e-error').textContent = error || '';
     if (!$('edit').open) $('edit').showModal();
   }
-  const readForm = () => ({ title: $('e-title').value.trim(), why: $('e-why').value.trim(), who: $('e-who').value, area: $('e-area').value, size: $('e-size').value, start: $('e-start').value, due: $('e-due').value, days: form.days, steps: form.steps });
+  const readForm = () => ({ title: $('e-title').value.trim(), who: $('e-who').value, area: $('e-area').value, start: $('e-start').value, due: $('e-ongoing').checked ? '' : $('e-due').value, ongoing: $('e-ongoing').checked, days: form.days, steps: form.steps });
   function saveGoal() {
     const f = readForm(), g = form.id && byId(form.id), steps = f.steps.map(s => ({ ...s, text: s.text.trim() })).filter(s => s.text);
     const start = f.start || '2027-01-01';
     const error = !f.title ? 'Give the goal a name.' : f.due && f.start && f.due < f.start ? 'The due date is before the start date.'
       : f.due && f.days.length && f.due < start ? 'A weekly rhythm starts on Jan 1, 2027 unless you set an earlier start date.'
-      : g && g.stage !== 'idea' && !f.due ? 'Goals past the idea stage need a due date.' : form.id && !g ? 'Someone deleted this goal.' : '';
+      : g && g.stage !== 'idea' && !f.due && !f.ongoing ? 'Goals past the idea stage need a due date, or Ongoing.' : form.id && !g ? 'Someone deleted this goal.' : '';
     $('e-error').textContent = error;
     if (error) return;
-    const map = {};
+    const map = {}, scheduled = f.due || f.ongoing;
     steps.forEach((s, i) => { map[s.id || mint('s')] = { text: s.text, due: s.due || null, order: i, ...(s.id ? {} : { done: null }) }; });
-    const data = { title: f.title, why: f.why, who: f.who, area: f.area, size: f.size, start: f.start || null, due: f.due || null, days: [...f.days].sort(), steps: map };
+    const data = { title: f.title, who: f.who, area: f.area, start: f.start || null, due: f.due || null, ongoing: f.ongoing, days: [...f.days].sort(), steps: map };
     if (g) {
       for (const s of g.steps) if (!map[s.id]) map[s.id] = null;
       if (g.stage === 'done' && steps.some(s => !s.done)) Object.assign(data, { stage: 'doing', doneOn: null });
-      change(g, data, 'Goal saved');
+      if (g.stage === 'idea' && !g.due && !g.ongoing && scheduled) data.stage = 'planned';
+      change(g, data, data.stage === 'planned' ? 'Goal saved and moved to Planned' : 'Goal saved');
     } else {
       const id = mint('g');
       ui.open.add(id); // before saving, which redraws the list
-      store.put('goals', id, { ...data, stage: f.due ? 'planned' : 'idea', created: Date.now() });
-      toast(f.due ? 'Goal added to Planned' : 'Goal added as an idea', () => store.remove('goals', id));
+      store.put('goals', id, { ...data, stage: scheduled ? 'planned' : 'idea', created: Date.now() });
+      toast(scheduled ? 'Goal added to Planned' : 'Goal added as an idea', () => store.remove('goals', id));
     }
     $('edit').close();
   }
 
   /* ---- family form ---- */
-  function drawPeople() { $('people').innerHTML = form.people.map((p, i) => `<div class="prow"><input id="pn-${i}" data-person="${i}" value="${esc(p.name)}" maxlength="40" placeholder="Name" aria-label="Name"><label><input type="checkbox" id="pp-${i}" data-partner="${i}" ${p.partner ? 'checked' : ''}>Partner</label><button type="button" data-act="person-cut" data-i="${i}" aria-label="Remove ${esc(p.name || 'person')}">Remove</button></div>`).join(''); }
+  function drawPeople() { $('people').innerHTML = form.people.map((p, i) => `<div class="prow"><input id="pn-${i}" data-person="${i}" value="${esc(p.name)}" maxlength="40" placeholder="Name" aria-label="Name"><button type="button" data-act="person-cut" data-i="${i}" aria-label="Remove ${esc(p.name || 'person')}">Remove</button></div>`).join(''); }
   function saveFamily() {
     const kept = form.people.map(p => ({ ...p, name: p.name.trim() })).filter(p => p.name);
     const cut = people.filter(p => !kept.some(k => k.id === p.id)), busy = cut.find(p => goals.some(g => g.who === p.id));
-    const error = busy ? `${busy.name} still has goals. Give those to someone else first.` : kept.filter(p => p.partner).length > 2 ? 'Only two people can be partners.' : '';
+    const error = busy ? `${busy.name} still has goals. Give those to someone else first.` : '';
     $('f-error').textContent = error;
     if (error) return;
     kept.forEach((p, i) => {
-      const data = { name: p.name, partner: !!p.partner, order: i }, old = people.find(x => x.id === p.id);
+      const data = { name: p.name, order: i }, old = people.find(x => x.id === p.id);
       if (!old) store.put('people', mint('p'), data);
-      else if (old.name !== data.name || old.partner !== data.partner || old.order !== i) store.patch('people', p.id, data);
+      else if (old.name !== data.name || old.order !== i) store.patch('people', p.id, data);
     });
     for (const p of cut) { store.remove('people', p.id); if (ui.who === p.id) ui.who = ''; }
     $('family').close(); render();
@@ -244,7 +234,7 @@
   const GOOGLE = 'Google Calendar', tab = mint('t');
   const eventsFor = who => L.calendarEvents(goals.filter(g => who.includes(g.who)), whoName);
   // `state` is private to the viewer: which calendar, whose goals, and which events were made there.
-  const cal = { mcp: null, doc: null, state: null, list: null, who: ['family', 'couple'], pick: '', busy: false, paused: false, note: '', ready: false, timer: 0 };
+  const cal = { mcp: null, doc: null, state: null, list: null, who: ['family'], pick: '', busy: false, paused: false, note: '', ready: false, timer: 0 };
 
   async function startCalendar() {
     if (!globalThis.claude?.use) return;
@@ -324,7 +314,7 @@
   }
 
   function drawSync() {
-    const names = [['family', 'Family'], ['couple', 'Couple'], ...people.map(p => [p.id, p.name])];
+    const names = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
     const on = isOn(), off = cal.busy || !cal.fresh ? 'disabled' : '', chosen = cal.pick || cal.state?.calendarId;
     $('sync-body').innerHTML = `<fieldset><legend>Whose goals</legend><div class="ticks">${names.map(([id, n]) => `<label><input type="checkbox" id="sw-${esc(id)}" data-sync-who="${esc(id)}" ${cal.who.includes(id) ? 'checked' : ''} ${cal.busy ? 'disabled' : ''}>${esc(n)}</label>`).join('')}</div></fieldset>
       ${cal.ready ? `<h3>Google Calendar</h3><p class="soft">${on ? `Syncing to “${esc(cal.state.name || 'your calendar')}”. Changes go across while someone who syncs has this page open.` : 'Due dates, steps and weekly rhythms appear on the calendar you choose, and follow changes made here. Changes made in Google Calendar don’t come back.'}</p>
@@ -358,7 +348,6 @@
   const actions = {
     new: d => { fillForm({ due: d.due }); $('edit').showModal(); $('e-title').focus(); },
     edit: d => openGoal(d.id),
-    preset: d => { const p = PRESETS[d.i]; fillForm({ who: $('edit').open ? $('e-who').value : undefined, ...p, steps: p.steps.map(text => ({ text, due: '' })) }); if (!$('edit').open) $('edit').showModal(); },
     close: () => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); },
     delete: () => { const g = byId(form.id); $('edit').close(); if (!g) return; store.remove('goals', g.id); toast(`Deleted “${g.title}”`, () => store.put('goals', g.id, g.raw)); },
     open: d => { if (!ui.open.delete(d.id)) ui.open.add(d.id); render(); },
@@ -379,8 +368,8 @@
     weekday: d => { const i = Number(d.i); form.days = form.days.includes(i) ? form.days.filter(x => x !== i) : [...form.days, i]; drawDays(); $('day-' + i).focus(); },
     'step-row': () => { form.steps.push({ text: '', due: '' }); drawSteps(); $('st-' + (form.steps.length - 1)).focus(); },
     'step-cut': d => { form.steps.splice(d.i, 1); drawSteps(); },
-    family: () => { form.people = people.length ? people.map(p => ({ ...p })) : [{ name: '', partner: true }, { name: '', partner: true }]; $('f-error').textContent = ''; drawPeople(); $('family').showModal(); },
-    'person-row': () => { form.people.push({ name: '', partner: false }); drawPeople(); $('pn-' + (form.people.length - 1)).focus(); },
+    family: () => { form.people = people.length ? people.map(p => ({ ...p })) : [{ name: '' }, { name: '' }]; $('f-error').textContent = ''; drawPeople(); $('family').showModal(); },
+    'person-row': () => { form.people.push({ name: '' }); drawPeople(); $('pn-' + (form.people.length - 1)).focus(); },
     'person-cut': d => { form.people.splice(d.i, 1); drawPeople(); },
   };
   document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (el) actions[el.dataset.act](el.dataset, el); });
@@ -388,7 +377,7 @@
     const el = e.target, d = el.dataset;
     if (d.stepI) form.steps[d.stepI][d.k] = el.value;
     else if (d.person) form.people[d.person].name = el.value;
-    else if (d.partner) form.people[d.partner].partner = el.checked;
+    else if (el.id === 'e-ongoing') $('e-due').disabled = el.checked;
     else if (d.syncWho) cal.who = el.checked ? [...cal.who, d.syncWho] : cal.who.filter(x => x !== d.syncWho);
     else if (el.id === 'sync-cal') cal.pick = el.value;
     else if (d.draft) ui.drafts[d.draft] = el.value;
