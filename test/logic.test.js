@@ -45,7 +45,6 @@ test('sessions follow the rhythm between start and due', () => {
   assert.equal(L.hasSession(g, '2027-01-04'), false);
   assert.equal(L.hasSession(g, '2027-01-11'), true);
   assert.equal(L.hasSession(g, '2027-02-01'), false);
-  assert.equal(L.hasSession({ ...g, stage: 'idea' }, '2027-01-11'), false);
 });
 test('undo patch restores what changed and nothing else', () => {
   const base = { title: 'A', steps: { a: { text: 'x', done: null } } }, patch = { stage: 'done', steps: { a: { done: '2027-01-01' }, b: { text: 'new' } } };
@@ -87,4 +86,10 @@ test('ongoing goals need no due date, never run late, and keep their rhythm all 
   assert.equal(L.hasSession(on, '2027-12-27'), true);
   assert.ok(L.upNext([on], '2027-06-01').every(x => x.kind === 'session'));
   assert.match(L.calendarEvents([on], () => 'Ana')[0].rule, /UNTIL=20271231/);
+});
+test('an idea with weekly days and no due date is on the calendar at once', () => {
+  const g = L.normalize('g', { title: 'Exercise', stage: 'idea', due: null, days: [0, 2, 4] });
+  assert.equal(g.ongoing, true);
+  assert.deepEqual(['2027-01-02', '2027-01-03', '2027-01-05'].map(d => L.itemsOn([g], d).length), [0, 1, 1]);
+  assert.equal(L.calendarEvents([g], () => 'Reut')[0].date, '2027-01-03');
 });

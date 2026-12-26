@@ -52,13 +52,16 @@
       .filter(([, s]) => isObject(s) && text(s.text))
       .map(([sid, s]) => ({ id: sid, text: s.text, due: date(s.due), done: date(s.done), order: Number(s.order) || 0 }))
       .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+    const days = Array.isArray(raw.days) ? [...new Set(raw.days)].filter(d => Number.isInteger(d) && d >= 0 && d < 7).sort() : [];
+    // Weekly days without a due date simply keep going, so they are on the calendar straight away.
+    const ongoing = raw.ongoing === true || (days.length > 0 && !date(raw.due));
     return {
       id, title: text(raw.title) || 'Untitled goal',
       who: raw.who === 'couple' ? 'family' : text(raw.who) || 'family', // 'family' or a person's id; 'couple' is from an older version
       area: AREAS.includes(raw.area) ? raw.area : '',
       stage: STAGES.some(s => s.id === raw.stage) ? raw.stage : 'idea',
-      start: date(raw.start), due: raw.ongoing === true ? '' : date(raw.due), ongoing: raw.ongoing === true, doneOn: date(raw.doneOn),
-      days: Array.isArray(raw.days) ? [...new Set(raw.days)].filter(d => Number.isInteger(d) && d >= 0 && d < 7).sort() : [],
+      start: date(raw.start), due: ongoing ? '' : date(raw.due), ongoing, doneOn: date(raw.doneOn),
+      days,
       checkins: Object.entries(isObject(raw.checkins) ? raw.checkins : {}).filter(([d, on]) => on === true && isDate(d)).map(([d]) => d).sort(),
       steps, created: Number(raw.created) || 0, raw,
     };
@@ -148,7 +151,7 @@
   const rhythmStart = g => g.start || '2027-01-01';
   function hasSession(g, d) {
     if (g.checkins.includes(d)) return true;
-    if (g.stage === 'idea' || !g.days.includes(weekday(d)) || d < rhythmStart(g)) return false;
+    if (!g.days.includes(weekday(d)) || d < rhythmStart(g)) return false;
     return d <= (g.stage === 'done' ? g.doneOn : g.due || '2027-12-31');
   }
 
@@ -200,7 +203,7 @@
       const who = ` (${nameOf(g.who)})`, mark = on => (on ? 'Done: ' : '');
       if (g.due) out.push({ key: g.id, date: g.due, rule: '', summary: (mark(g.stage === 'done') || 'Goal due: ') + g.title + who, note: '' });
       for (const s of g.steps) if (s.due) out.push({ key: `${g.id}_${s.id}`, date: s.due, rule: '', summary: mark(s.done) + s.text + who, note: 'Step for: ' + g.title });
-      if (g.stage === 'idea' || !g.days.length) continue;
+      if (!g.days.length) continue;
       const until = g.stage === 'done' ? g.doneOn : g.due || '2027-12-31';
       let d = rhythmStart(g);
       while (!g.days.includes(weekday(d))) d = addDays(d, 1); // the first event must fall on a rhythm day

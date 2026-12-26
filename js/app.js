@@ -53,7 +53,7 @@
     change(g, patch, text);
   }
   function tickSession(g, d, on) {
-    change(g, { checkins: { [d]: on ? true : null }, ...(on && g.stage === 'planned' ? { stage: 'doing' } : {}) }, on ? `Checked in, +${L.CHECKIN_POINTS} m` : 'Check-in removed');
+    change(g, { checkins: { [d]: on ? true : null }, ...(on && ['idea', 'planned'].includes(g.stage) ? { stage: 'doing' } : {}) }, on ? `Checked in, +${L.CHECKIN_POINTS} m` : 'Check-in removed');
   }
 
   /* ---- drawing ---- */
@@ -189,7 +189,9 @@
   }
   const readForm = () => ({ title: $('e-title').value.trim(), who: $('e-who').value, area: $('e-area').value, start: $('e-start').value, due: $('e-ongoing').checked ? '' : $('e-due').value, ongoing: $('e-ongoing').checked, days: form.days, steps: form.steps });
   function saveGoal() {
-    const f = readForm(), g = form.id && byId(form.id), steps = f.steps.map(s => ({ ...s, text: s.text.trim() })).filter(s => s.text);
+    const f = readForm();
+    if (f.days.length && !f.due) f.ongoing = true;
+    const g = form.id && byId(form.id), steps = f.steps.map(s => ({ ...s, text: s.text.trim() })).filter(s => s.text);
     const start = f.start || '2027-01-01';
     const error = !f.title ? 'Give the goal a name.' : f.due && f.start && f.due < f.start ? 'The due date is before the start date.'
       : f.due && f.days.length && f.due < start ? 'A weekly rhythm starts on Jan 1, 2027 unless you set an earlier start date.'
@@ -202,7 +204,7 @@
     if (g) {
       for (const s of g.steps) if (!map[s.id]) map[s.id] = null;
       if (g.stage === 'done' && steps.some(s => !s.done)) Object.assign(data, { stage: 'doing', doneOn: null });
-      if (g.stage === 'idea' && !g.due && !g.ongoing && scheduled) data.stage = 'planned';
+      if (g.stage === 'idea' && !g.raw.due && !g.raw.ongoing && scheduled) data.stage = 'planned';
       change(g, data, data.stage === 'planned' ? 'Goal saved and moved to Planned' : 'Goal saved');
     } else {
       const id = mint('g');
@@ -365,7 +367,7 @@
     ics: exportCalendar, sync: () => { drawSync(); $('sync').showModal(); },
     'sync-connect': connect, 'sync-start': startSync, 'sync-stop': stopSync,
     'sync-now': () => { cal.paused = false; return syncNow(); },
-    weekday: d => { const i = Number(d.i); form.days = form.days.includes(i) ? form.days.filter(x => x !== i) : [...form.days, i]; drawDays(); $('day-' + i).focus(); },
+    weekday: d => { const i = Number(d.i); form.days = form.days.includes(i) ? form.days.filter(x => x !== i) : [...form.days, i]; if (form.days.length && !$('e-due').value) { $('e-ongoing').checked = true; $('e-due').disabled = true; } drawDays(); $('day-' + i).focus(); },
     'step-row': () => { form.steps.push({ text: '', due: '' }); drawSteps(); $('st-' + (form.steps.length - 1)).focus(); },
     'step-cut': d => { form.steps.splice(d.i, 1); drawSteps(); },
     family: () => { form.people = people.length ? people.map(p => ({ ...p })) : [{ name: '' }, { name: '' }]; $('f-error').textContent = ''; drawPeople(); $('family').showModal(); },
