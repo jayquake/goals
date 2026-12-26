@@ -1,0 +1,7 @@
+{
+  "name": "goals-2027",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

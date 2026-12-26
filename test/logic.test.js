@@ -1,0 +1,82 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const L = require('../js/logic.js');
+const goal = (raw = {}, id = 'g1') => L.normalize(id, { title: 'Run', stage: 'doing', due: '2027-06-30', ...raw });
+
+test('date maths survives daylight saving and year ends', () => {
+  assert.equal(L.addDays('2027-03-13', 2), '2027-03-15');
+  assert.equal(L.addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(L.weekday('2027-01-01'), 5);
+  assert.equal(L.addMonths('2027-12', 1), '2028-01');
+});
+test('month grid is whole weeks and covers the month', () => {
+  for (let m = 1; m <= 12; m++) {
+    const month = `2027-${String(m).padStart(2, '0')}`, grid = L.monthGrid(month);
+    assert.equal(grid.length % 7, 0);
+    assert.equal(L.weekday(grid[0]), 0);
+    assert.equal(grid.filter(d => d.startsWith(month)).length, new Date(2027, m, 0).getDate());
+  }
+});
+test('each stage has its entry rule, and going back is free', () => {
+  assert.match(L.blocker(goal({ stage: 'idea', due: '' }), 'planned'), /due date/);
+  assert.equal(L.blocker(goal({ stage: 'idea' }), 'planned'), '');
+  assert.match(L.blocker(goal({ stage: 'planned' }), 'doing'), /step/);
+  assert.equal(L.blocker(goal({ stage: 'planned', days: [1] }), 'doing'), '');
+  assert.match(L.blocker(goal({ steps: { a: { text: 'x' } } }), 'done'), /last step/);
+  assert.equal(L.blocker(goal({ steps: { a: { text: 'x', done: '2027-01-02' } } }), 'done'), '');
+  assert.equal(L.blocker(goal({ stage: 'done', due: '' }), 'idea'), '');
+});
+test('points and camps', () => {
+  const g = goal({ stage: 'done', size: 'L', steps: { a: { text: 'x', done: '2027-01-02' }, b: { text: 'y' } }, checkins: { '2027-01-03': true, '2027-01-04': null } });
+  assert.equal(L.points([g]), 220);
+  assert.equal(L.camp(249).current.name, 'Valley');
+  assert.equal(L.camp(250).current.name, 'Treeline');
+  assert.equal(L.camp(5000).next, null);
+});
+test('streak counts weeks and forgives the week in progress', () => {
+  const g = goal({ checkins: { '2027-01-05': true, '2027-01-12': true } });
+  assert.equal(L.streak([g], '2027-01-13'), 2);
+  assert.equal(L.streak([g], '2027-01-18'), 2);
+  assert.equal(L.streak([g], '2027-01-25'), 0);
+  assert.equal(L.bestStreak([g]), 2);
+});
+test('sessions follow the rhythm between start and due', () => {
+  const g = goal({ days: [1], start: '2027-01-10', due: '2027-01-31' });
+  assert.equal(L.hasSession(g, '2027-01-04'), false);
+  assert.equal(L.hasSession(g, '2027-01-11'), true);
+  assert.equal(L.hasSession(g, '2027-02-01'), false);
+  assert.equal(L.hasSession({ ...g, stage: 'idea' }, '2027-01-11'), false);
+});
+test('undo patch restores what changed and nothing else', () => {
+  const base = { title: 'A', steps: { a: { text: 'x', done: null } } }, patch = { stage: 'done', steps: { a: { done: '2027-01-01' }, b: { text: 'new' } } };
+  const undo = L.inverse(base, patch), back = L.merge(L.merge(base, patch), undo);
+  assert.equal(back.stage, null);
+  assert.deepEqual(back.steps, { a: { text: 'x', done: null }, b: null });
+  assert.equal(L.normalize('g', back).steps.length, 1);
+});
+test('damaged records still load', () => {
+  const g = L.normalize('g', { title: 5, stage: 'zzz', size: 'constructor', due: '2027-02-31', days: 'mon', steps: [], checkins: null });
+  assert.deepEqual([g.title, g.stage, g.size, g.due, g.days, g.steps, g.checkins], ['Untitled goal', 'idea', 'M', '', [], [], []]);
+});
+test('calendar export: escaping, folding, repeat rule, finished marked', () => {
+  const ics = L.toICS(L.calendarEvents([goal({ title: 'Run, walk; é'.repeat(9), days: [3], start: '2027-01-01', steps: { a: { text: 'Shoes', due: '2027-01-08' }, b: { text: 'Old', due: '2027-01-09', done: '2027-01-02' } } }), goal({ stage: 'done', title: 'Finished' }, 'g2')], () => 'Ana'));
+  assert.match(ics, /DTSTART;VALUE=DATE:20270106/);
+  assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20270630/);
+  assert.match(ics, /Run\\, walk\\;/);
+  assert.ok(ics.split('\r\n').every(l => Buffer.byteLength(l) <= 75));
+  assert.ok(ics.includes('SUMMARY:Done: Old (Ana)') && ics.includes('SUMMARY:Done: Finished (Ana)'));
+});
+test('percent: steps, rhythm-only goals, and 100 only when finished', () => {
+  const steps = Object.fromEntries([0, 1, 2].map(i => [i, { text: 'x', done: i < 2 ? '2027-01-02' : null }]));
+  assert.equal(L.percent(goal({ steps })), 66);
+  assert.equal(L.percent(goal()), 0);
+  assert.equal(L.percent(goal({ days: [1], start: '2027-01-04', due: '2027-01-25', checkins: { '2027-01-04': true } })), 25);
+  assert.equal(L.percent(goal({ stage: 'done' })), 100);
+});
+test('groups average the goals of the family, the couple and each person', () => {
+  const people = [L.normalizePerson('p1', { name: 'Ana', partner: true }), L.normalizePerson('p2', { name: 'Ben', partner: true }), L.normalizePerson('p3', { name: 'Cy' })];
+  const goals = [goal({ who: 'couple', stage: 'done' }), goal({ who: 'couple' }, 'g2'), goal({ who: 'p3', stage: 'done' }, 'g3'), goal({}, 'g4')];
+  const g = L.groups(goals, people);
+  assert.deepEqual(g.map(x => [x.name, x.total, x.done, x.percent]), [['Family', 1, 0, 0], ['Couple', 2, 1, 50], ['Ana', 0, 0, 0], ['Ben', 0, 0, 0], ['Cy', 1, 1, 100]]);
+  assert.equal(g[1].note, 'Ana and Ben');
+});

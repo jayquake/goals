@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Family goals 2027</title>
+<meta name="claude:search" content="A family goal tracker for 2027. Add goals for one person, the couple or the whole family, plan the steps to complete, and follow them as a list, a calendar and a process board. Ticking things off climbs a mountain drawn like a vintage ski poster, with streaks, badges and confetti. Also a habit tracker, resolutions list or kanban board.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <svg id="mountain" viewBox="0 0 1200 300" preserveAspectRatio="xMaxYMax slice" role="img" aria-label="Your climb up the mountain">
+    <circle class="sun" cx="700" cy="78" r="40"/>
+    <path class="far" d="M0 300V236Q90 200 170 214T330 176Q400 160 470 196T640 170Q720 130 800 186T1010 150Q1100 120 1200 170V300Z"/>
+    <path class="mid" d="M0 300V268Q140 236 260 252T520 232Q600 222 690 250L1200 220V300Z"/>
+    <path class="rock" d="M660 300Q740 262 790 206Q830 176 862 128Q900 100 946 34Q990 84 1020 112Q1050 160 1096 188Q1140 240 1200 262V300Z"/>
+    <path class="shade" d="M946 34Q990 84 1020 112Q1050 160 1096 188Q1140 240 1200 262V300H1010Q1000 240 962 206Q990 160 944 122Q962 80 946 34Z"/>
+    <path class="snow" d="M946 34Q912 82 882 110L898 124L914 112L926 136L944 122Q962 80 946 34Z"/>
+    <path class="snowshade" d="M946 34Q982 76 1006 98L992 116L976 104L962 128L944 122Q962 80 946 34Z"/>
+    <path class="near" d="M0 300V284Q200 268 420 284T760 278Q900 262 1200 288V300Z"/>
+    <path id="route" d="M742 276Q800 268 836 248T838 212Q870 206 902 196T888 158Q912 154 926 138T930 92Q940 70 946 36"/>
+    <g id="camps"></g>
+    <g id="climber"><path class="pole" d="M0 0V-30"/><path class="flag" d="M0 -30L22 -23L0 -15Z"/><circle r="6"/></g>
+  </svg>
+  <div class="score">
+    <h1>Family goals 2027</h1>
+    <p id="height"></p>
+    <p id="nextcamp"></p>
+    <p id="streak"></p>
+  </div>
+</header>
+<div class="bar">
+  <nav aria-label="Pages"><a href="#list">List</a><a href="#calendar">Calendar</a><a href="#process">Process</a></nav>
+  <button class="primary" data-act="new">New goal</button>
+</div>
+<main>
+  <section id="groups" aria-label="Progress by person"></section>
+  <section id="view-list" hidden>
+    <div id="upnext"></div>
+    <div class="tools">
+      <input type="search" id="q" placeholder="Search goals and steps" aria-label="Search goals and steps">
+      <select id="f-stage" aria-label="Stage"></select>
+      <select id="f-area" aria-label="Area"></select>
+      <select id="f-sort" aria-label="Sort by"><option value="due">Due soonest</option><option value="progress">Most progress</option><option value="title">Name</option><option value="created">Newest</option></select>
+    </div>
+    <div id="goals"></div>
+    <div id="badges"></div>
+  </section>
+  <section id="view-calendar" hidden></section>
+  <section id="view-process" hidden></section>
+  <p id="status" role="status"></p>
+</main>
+
+<dialog id="edit" aria-labelledby="edit-title">
+  <form id="form" novalidate>
+    <h2 id="edit-title">New goal</h2>
+    <div id="presets"></div>
+    <label class="wide">Goal<input id="e-title" maxlength="120" autocomplete="off"></label>
+    <label class="wide">Why it matters<textarea id="e-why" rows="2" maxlength="600"></textarea></label>
+    <div class="fields">
+      <label>Whose goal<select id="e-who"></select></label>
+      <label>Area<select id="e-area"></select></label>
+      <label>Start<input type="date" id="e-start"></label>
+      <label>Due<input type="date" id="e-due"></label>
+      <label>Size<select id="e-size"></select></label>
+    </div>
+    <fieldset><legend>Weekly rhythm, if it has one</legend><div id="e-days"></div></fieldset>
+    <fieldset><legend>Plan: steps to complete</legend><div id="e-steps"></div><button type="button" data-act="step-row">Add a step</button></fieldset>
+    <p id="e-error" class="error" role="alert"></p>
+    <div class="actions"><button type="button" class="danger" id="e-delete" data-act="delete">Delete goal</button><button type="button" data-act="close">Cancel</button><button class="primary">Save goal</button></div>
+  </form>
+</dialog>
+
+<dialog id="family" aria-labelledby="family-title">
+  <form id="family-form" novalidate>
+    <h2 id="family-title">Your family</h2>
+    <p>Add everyone who has goals. Tick “partner” for the two people that couple goals belong to.</p>
+    <div id="people"></div>
+    <button type="button" data-act="person-row">Add a person</button>
+    <p id="f-error" class="error" role="alert"></p>
+    <div class="actions"><button type="button" data-act="close">Cancel</button><button class="primary">Save family</button></div>
+  </form>
+</dialog>
+
+<dialog id="party" aria-labelledby="party-title">
+  <div id="confetti" aria-hidden="true"></div>
+  <div class="card"><p id="party-who"></p><h2 id="party-title"></h2><p id="party-points"></p><button class="primary" data-act="close">Keep climbing</button></div>
+</dialog>
+
+<dialog id="sync" aria-labelledby="sync-title">
+  <h2 id="sync-title">Your personal calendar</h2>
+  <div id="sync-body"></div>
+</dialog>
+
+<div id="toast" role="status" hidden><span></span><button data-act="undo">Undo</button></div>
+
+<script src="js/logic.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,448 @@
+{
+  const L = Logic, $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const mint = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const fmt = (d, o) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...o }).format(L.toUTC(d));
+  const short = d => fmt(d, { month: 'short', day: 'numeric', ...(d.startsWith('2027') ? {} : { year: 'numeric' }) });
+  const long = d => fmt(d, { weekday: 'long', month: 'long', day: 'numeric' });
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const COLORS = ['light-dark(#b8560b,#ffab66)', 'light-dark(#7b3f98,#d9a5f0)', 'light-dark(#2f6db5,#8fc1ff)', 'light-dark(#8a6a00,#ecc94b)', 'light-dark(#a8326e,#ff9ac6)', 'light-dark(#4a5f3a,#b3d39a)'];
+  const PRESETS = [
+    { title: 'Run a 10K', area: 'Health', size: 'M', due: '2027-06-12', days: [2, 4, 6], steps: ['Pick a race and sign up', 'Run 3 km without stopping', 'Run 5 km', 'Run 8 km', 'Race day'] },
+    { title: 'Save a three-month cushion', area: 'Money', size: 'L', due: '2027-12-15', days: [], steps: ['Add up one month of costs', 'Open a separate savings account', 'Set up an automatic transfer', 'Reach one month', 'Reach three months'] },
+    { title: 'Read 12 books', area: 'Learning', size: 'M', due: '2027-12-31', days: [0, 1, 2, 3, 4], steps: ['Choose the first three', 'Finish 3', 'Finish 6', 'Finish 9', 'Finish 12'] },
+    { title: 'Take a family trip', area: 'Adventure', size: 'L', due: '2027-08-15', days: [], steps: ['Agree on the place', 'Set a budget', 'Book travel', 'Book somewhere to stay', 'Go'] },
+    { title: 'A date night every week', area: 'People', size: 'M', due: '2027-12-31', days: [5], steps: [], who: 'couple' },
+    { title: 'Declutter the house', area: 'Home', size: 'M', due: '2027-04-30', days: [6], steps: ['Kitchen', 'Bedrooms', 'Closets', 'Garage or storage', 'Donate or sell the rest'] },
+  ];
+
+  let goals = [], people = [], loaded = false, undo = null, toastTimer;
+  const now = () => L.today();
+  const ui = { who: '', open: new Set(), drafts: {}, day: now(), month: now() < '2027-01-01' ? '2027-01' : now().slice(0, 7) };
+  if (!ui.day.startsWith(ui.month)) ui.day = ui.month + '-01';
+  const form = { id: null, days: [], steps: [], people: [] };
+
+  const byId = id => goals.find(g => g.id === id);
+  const color = who => (who === 'family' ? 'var(--red)' : who === 'couple' ? 'light-dark(#0f7284,#6fd0e0)' : COLORS[Math.max(0, people.findIndex(p => p.id === who)) % COLORS.length]);
+  const whoName = who => (who === 'family' ? 'Family' : who === 'couple' ? 'Couple' : people.find(p => p.id === who)?.name || 'Former member');
+  const shown = () => goals.filter(g => !ui.who || g.who === ui.who);
+
+  /* ---- saving, with undo ---- */
+  function toast(text, onUndo) {
+    clearTimeout(toastTimer); undo = onUndo || null;
+    $('toast').firstElementChild.textContent = text;
+    $('toast').lastElementChild.hidden = !undo;
+    $('toast').hidden = false;
+    toastTimer = setTimeout(() => { $('toast').hidden = true; undo = null; }, 7000);
+  }
+  function change(g, patch, text) {
+    const back = L.inverse(g.raw, patch);
+    store.patch('goals', g.id, patch);
+    if (text) toast(text, () => store.patch('goals', g.id, back));
+  }
+  function move(g, stage) {
+    const why = L.blocker(g, stage);
+    if (why) {
+      toast(`${why} Then “${g.title}” can move to ${L.STAGES[L.stageIndex(stage)].name}.`);
+      if (/due date|rhythm/.test(why)) openGoal(g.id, why); else { ui.open.add(g.id); location.hash = 'list'; }
+      return render();
+    }
+    if (stage !== g.stage) change(g, { stage, doneOn: stage === 'done' ? now() : null }, `Moved to ${L.STAGES[L.stageIndex(stage)].name}`);
+  }
+  function tickStep(g, sid, on) {
+    const patch = { steps: { [sid]: { done: on ? now() : null } } };
+    const left = g.steps.filter(s => !s.done && s.id !== sid).length;
+    let text = on ? `+${L.STEP_POINTS} m` : 'Step reopened';
+    if (!on && g.stage === 'done') Object.assign(patch, { stage: 'doing', doneOn: null });
+    if (on && g.stage === 'planned') patch.stage = 'doing';
+    // The last step finishes the goal, unless a weekly rhythm is still running.
+    if (on && !left && !g.days.length && g.due && ['planned', 'doing'].includes(g.stage)) Object.assign(patch, { stage: 'done', doneOn: now() });
+    else if (on && !left && g.stage !== 'done') text += '. Every step is done, so mark the goal done when you are ready.';
+    change(g, patch, text);
+  }
+  function tickSession(g, d, on) {
+    change(g, { checkins: { [d]: on ? true : null }, ...(on && g.stage === 'planned' ? { stage: 'doing' } : {}) }, on ? `Checked in, +${L.CHECKIN_POINTS} m` : 'Check-in removed');
+  }
+
+  /* ---- drawing ---- */
+  const meter = (pct, c) => `<span class="meter" style="--c:${c}"><i style="width:${pct}%"></i></span>`;
+  function itemRow(x, showDate) {
+    const t = now(), g = x.goal, late = x.date < t && !x.done && x.kind !== 'session';
+    const tag = x.kind === 'goal' ? 'Goal due' : x.kind === 'step' ? g.title : 'Weekly rhythm';
+    const when = !showDate ? '' : late ? `<em class="late">was due ${short(x.date)}</em>, ` : x.date === t ? 'today, ' : `${fmt(x.date, { weekday: 'short' })} ${short(x.date)}, `;
+    return `<li class="item ${x.done ? 'done' : ''}"><input type="checkbox" id="i-${esc([x.kind, g.id, x.step?.id || x.date].join('-'))}" data-act="tick-${x.kind}" data-id="${esc(g.id)}" data-step="${esc(x.step?.id || '')}" data-date="${x.date}" ${x.done ? 'checked' : ''} ${x.kind === 'session' && x.date > t ? 'disabled' : ''} aria-label="${esc(x.text)}"><span>${esc(x.text)}<small>${when}${esc(tag)}, ${esc(whoName(g.who))}</small></span><i class="dot" style="--c:${color(g.who)}"></i></li>`;
+  }
+
+  const route = $('route'), routeLength = route.getTotalLength();
+  const spot = m => route.getPointAtLength(routeLength * Math.min(1, m / L.SUMMIT));
+  function drawHeader() {
+    const total = L.points(goals), { current, next } = L.camp(total), t = now(), p = spot(total), weeks = L.streak(goals, t);
+    $('climber').style.transform = `translate(${p.x}px,${p.y}px)`;
+    if (loaded) requestAnimationFrame(() => requestAnimationFrame(() => $('climber').classList.add('moving'))); // jump to the starting spot, climb after that
+    $('camps').innerHTML = L.CAMPS.slice(1).map(c => {
+      const q = spot(c.at), label = c === next ? `${c.name}, ${c.at.toLocaleString('en-US')} m` : '';
+      return `<circle cx="${q.x}" cy="${q.y}" r="5"/>` + (label ? `<rect x="${q.x + 40}" y="${q.y - 15}" width="${label.length * 8.6 + 16}" height="28" rx="5"/><text x="${q.x + 48}" y="${q.y + 5}">${label}</text>` : '');
+    }).join('');
+    $('height').textContent = `${total.toLocaleString('en-US')} m climbed`;
+    $('nextcamp').textContent = next ? `${(next.at - total).toLocaleString('en-US')} m to ${next.name}` : 'You reached the summit';
+    const wait = L.daysBetween(t, '2027-01-01');
+    $('streak').textContent = weeks ? `${weeks} ${weeks === 1 ? 'week' : 'weeks'} in a row` : wait > 0 ? `2027 starts in ${wait} ${wait === 1 ? 'day' : 'days'}` : 'Tick one thing to start a streak';
+  }
+  function drawGroups() {
+    const all = L.groups(goals, people);
+    $('groups').innerHTML = all.map(x => `<button data-act="who" id="who-${esc(x.id)}" data-id="${esc(x.id)}" aria-pressed="${ui.who === x.id}"><b><span>${esc(x.name)}</span>${x.total ? x.percent + '%' : ''}</b>${meter(x.percent, color(x.id))}<small>${x.total ? `${x.done} of ${x.total} done` : 'No goals yet'}${x.note ? ', ' + esc(x.note) : ''}</small></button>`).join('')
+      + `<button class="edit" id="edit-family" data-act="family">${people.length ? 'Edit family' : 'Add family members'}</button>`;
+  }
+  function goalRow(g) {
+    const open = ui.open.has(g.id), pct = L.percent(g), done = g.steps.filter(s => s.done).length, id = esc(g.id), t = now();
+    const late = g.due && g.due < t && g.stage !== 'done';
+    const plan = g.steps.length ? `${done} of ${g.steps.length} steps` : g.days.length ? `${g.checkins.length} check-ins` : 'No plan yet';
+    return `<article class="goal"><div class="row">
+      <button class="open" id="open-${id}" data-act="open" data-id="${id}" aria-expanded="${open}"><h3>${esc(g.title)}</h3><small><i class="dot" style="--c:${color(g.who)}"></i>${esc(whoName(g.who))}${g.area ? ', ' + esc(g.area) : ''}</small></button>
+      <div class="prog"><b>${pct}%</b> <span class="soft">${plan}</span>${meter(pct, color(g.who))}</div>
+      <div class="when ${late ? 'error' : 'soft'}">${g.stage === 'done' && g.doneOn ? 'Done ' + short(g.doneOn) : g.due ? (late ? 'Late, ' : 'Due ') + short(g.due) : 'No due date'}</div>
+      <select class="stage" id="stage-${id}" data-id="${id}" data-change="stage" aria-label="Stage of ${esc(g.title)}">${L.STAGES.map(s => `<option value="${s.id}" ${s.id === g.stage ? 'selected' : ''}>${s.name}</option>`).join('')}</select>
+      <button class="ed" id="edit-${id}" data-act="edit" data-id="${id}">Edit</button></div>
+      ${open ? `<div class="plan">${g.why ? `<p class="soft">${esc(g.why)}</p>` : ''}<h3>Steps to complete</h3><ul class="steps">${g.steps.map(s => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" id="s-${id}-${esc(s.id)}" data-act="tick-step" data-id="${id}" data-step="${esc(s.id)}" ${s.done ? 'checked' : ''} aria-label="${esc(s.text)}"><span>${esc(s.text)}</span>${s.due ? `<small>${short(s.due)}</small>` : ''}</li>`).join('')}</ul>
+        <form class="add" data-id="${id}"><input id="add-${id}" data-draft="${id}" value="${esc(ui.drafts[g.id] || '')}" maxlength="200" placeholder="${g.steps.length ? 'Next step' : 'What is the first step?'}" aria-label="New step for ${esc(g.title)}"><button>Add step</button></form>
+        ${g.stage !== 'done' && !L.blocker(g, 'done') && L.progress(g) > 0 ? `<button class="finish ${pct === 100 ? 'primary' : ''}" data-act="finish" data-id="${id}">Mark goal done</button>` : ''}</div>` : ''}</article>`;
+  }
+  const presetButtons = () => PRESETS.map((p, i) => `<button type="button" data-act="preset" data-i="${i}">${esc(p.title)}</button>`).join('');
+
+  function drawList() {
+    const next = L.upNext(shown(), now());
+    $('upnext').innerHTML = next.length ? `<h2>Up next</h2><ul>${next.slice(0, 6).map(x => itemRow(x, true)).join('')}</ul>${next.length > 6 ? `<p class="soft">And ${next.length - 6} more on the <a href="#calendar">calendar</a></p>` : ''}` : '';
+    const q = $('q').value.trim().toLowerCase(), stage = $('f-stage').value, area = $('f-area').value;
+    const sorts = { due: (a, b) => (a.stage === 'done') - (b.stage === 'done') || (a.due || '9999').localeCompare(b.due || '9999'), progress: (a, b) => L.progress(b) - L.progress(a), title: (a, b) => a.title.localeCompare(b.title), created: (a, b) => b.created - a.created };
+    const rows = shown().filter(g => (!stage || g.stage === stage) && (!area || g.area === area) && (!q || [g.title, g.why, ...g.steps.map(s => s.text)].join('\n').toLowerCase().includes(q))).sort(sorts[$('f-sort').value]);
+    document.querySelector('.tools').hidden = !goals.length;
+    $('goals').innerHTML = rows.length ? rows.map(goalRow).join('')
+      : !loaded ? '' : goals.length ? '<p class="empty">No goals match. Clear the search or pick someone else above.</p>'
+      : `<div class="empty"><h2>What should 2027 be about?</h2><p>Write your own goal, or start from one of these and change anything. Each one comes with its steps already planned.</p><div class="chips">${presetButtons()}</div></div>`;
+    $('badges').innerHTML = goals.length ? `<h2>Badges</h2><ul>${L.badges(goals).map(b => `<li class="${b.earned ? 'earned' : ''}"><svg viewBox="0 0 54 54" aria-hidden="true"><circle class="patch" cx="27" cy="27" r="25"/><path class="peak" d="M9 38L23 16L30 27L34 22L45 38Z"/></svg><span>${b.name}<small>${b.earned ? 'Earned' : `${b.have} of ${b.need} ${b.unit}`}</small></span></li>`).join('')}</ul>` : '';
+  }
+
+  function drawCalendar() {
+    const list = shown(), t = now(), m = ui.month;
+    const chip = x => `<span class="chip ${x.kind === 'goal' ? 'goal-due' : ''} ${x.done ? 'done' : ''}" style="--c:${color(x.goal.who)}">${esc(x.text)}</span>`;
+    const dueIn = k => list.filter(g => g.due.startsWith(k)).length + list.flatMap(g => g.steps).filter(s => s.due.startsWith(k)).length;
+    const items = L.itemsOn(list, ui.day);
+    $('view-calendar').innerHTML = `<div class="calhead"><h2>${fmt(m + '-01', { month: 'long', year: 'numeric' })}</h2><button id="c-prev" data-act="month" data-n="-1">Previous</button><button id="c-today" data-act="today">Today</button><button id="c-next" data-act="month" data-n="1">Next</button><button id="c-sync" data-act="sync">Sync to my calendar</button></div>
+      <div class="months">${Array.from({ length: 12 }, (_, i) => { const k = `2027-${String(i + 1).padStart(2, '0')}`, n = dueIn(k); return `<button id="m-${k}" data-act="goto" data-m="${k}" aria-pressed="${k === m}">${fmt(k + '-01', { month: 'short' })}<small>${n ? n + ' due' : '–'}</small></button>`; }).join('')}</div>
+      <div class="cal"><div class="grid">${DAYS.map(d => `<div class="dow">${d}</div>`).join('')}${L.monthGrid(m).map(d => {
+        const xs = L.itemsOn(list, d);
+        return `<button class="cell ${d.startsWith(m) ? '' : 'out'}" id="d-${d}" data-act="day" data-date="${d}" aria-pressed="${d === ui.day}" aria-label="${long(d)}, ${xs.length} ${xs.length === 1 ? 'item' : 'items'}"><b class="${d === t ? 'now' : ''}">${Number(d.slice(8))}</b>${xs.slice(0, xs.length > 3 ? 2 : 3).map(chip).join('')}${xs.length > 3 ? `<span class="more">${xs.length - 2} more</span>` : ''}<span class="dots">${xs.slice(0, 4).map(x => `<i class="dot" style="--c:${color(x.goal.who)}"></i>`).join('')}</span></button>`;
+      }).join('')}</div>
+      <aside class="day"><h3>${long(ui.day)}</h3>${items.length ? `<ul>${items.map(x => itemRow(x)).join('')}</ul>` : '<p class="soft">Nothing planned.</p>'}<button id="c-add" data-act="new" data-due="${ui.day}">Add a goal due this day</button></aside></div>`;
+  }
+
+  function drawProcess() {
+    const list = shown().sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+    $('view-process').innerHTML = `<div class="flow">${L.STAGES.map((s, i) => {
+      const own = list.filter(g => g.stage === s.id);
+      return `<section class="col" data-stage="${s.id}"><header><h2>${s.name}<span>${own.length}</span></h2><p>${s.rule}</p></header>${own.map(g => {
+        const id = esc(g.id), pct = L.percent(g), prev = L.STAGES[i - 1], next = L.STAGES[i + 1];
+        return `<article class="gcard" draggable="true" data-id="${id}"><button class="open" id="card-${id}" data-act="edit" data-id="${id}"><h3>${esc(g.title)}</h3><small><i class="dot" style="--c:${color(g.who)}"></i>${esc(whoName(g.who))}${g.due ? ', due ' + short(g.due) : ''}</small></button><div class="prog"><b>${pct}%</b>${meter(pct, color(g.who))}</div>
+          <div class="moves">${prev ? `<button id="back-${id}" data-act="move" data-id="${id}" data-stage="${prev.id}" aria-label="Move back to ${prev.name}">Back</button>` : ''}${next ? `<button id="next-${id}" data-act="move" data-id="${id}" data-stage="${next.id}">${next.id === 'done' ? 'Finish' : 'Move to ' + next.name.toLowerCase()}</button>` : ''}</div></article>`;
+      }).join('') || `<p class="soft">${i ? 'Move a goal here when it is ready.' : 'New goals without a due date start here.'}</p>`}</section>`;
+    }).join('')}</div>`;
+  }
+
+  const view = () => (['calendar', 'process'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'list');
+  function render() {
+    // Redrawing must not steal the cursor or the scroll position of the strips.
+    const el = document.activeElement, id = el?.id, sel = el?.matches?.('main input:not([type=checkbox])') ? [el.selectionStart, el.selectionEnd] : null;
+    const strips = ['#groups', '.months'].map(s => [s, document.querySelector(s)?.scrollLeft || 0]);
+    const v = view();
+    for (const a of document.querySelectorAll('nav a')) a.hash === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+    for (const x of ['list', 'calendar', 'process']) $('view-' + x).hidden = x !== v;
+    drawHeader(); drawGroups();
+    ({ list: drawList, calendar: drawCalendar, process: drawProcess })[v]();
+    for (const [s, x] of strips) { const n = document.querySelector(s); if (n) n.scrollLeft = x; }
+    const again = id && !el.isConnected && $(id);
+    if (again) { again.focus({ preventScroll: true }); if (sel) again.setSelectionRange(...sel); }
+  }
+
+  /* ---- celebration ---- */
+  function celebrate(g) {
+    const shared = g.who === 'family' || g.who === 'couple', partners = people.filter(p => p.partner).map(p => p.name);
+    $('party').className = shared ? 'big' : '';
+    $('party-who').textContent = g.who === 'family' ? 'The whole family did it' : g.who === 'couple' ? `${partners.length === 2 ? partners.join(' and ') : 'You two'} did it together` : `${whoName(g.who)} did it`;
+    $('party-title').textContent = g.title;
+    $('party-points').textContent = `+${L.SIZES[g.size].points} m up the mountain`;
+    const paint = ['#fbe9b4', '#6cc3d3', '#fff', '#e0342b', '#f2a93b', '#2c5f97'], r = n => Math.random() * n;
+    $('confetti').innerHTML = Array.from({ length: shared ? 160 : 70 }, (_, i) => `<i style="left:${r(100)}%;background:${paint[i % 6]};--x:${r(160) - 80}px;--r:${r(1400) - 700}deg;animation-duration:${2.2 + r(2.4)}s;animation-delay:${r(shared ? 1.6 : 0.7)}s"></i>`).join('');
+    for (const d of document.querySelectorAll('dialog[open]')) if (d.id !== 'party') return; // never cover someone's half-written form
+    if (!$('party').open) $('party').showModal();
+  }
+
+  /* ---- goal form ---- */
+  const options = (list, chosen) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === chosen ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  function drawDays() { $('e-days').innerHTML = DAYS.map((d, i) => `<button type="button" id="day-${i}" data-act="weekday" data-i="${i}" aria-pressed="${form.days.includes(i)}">${d}</button>`).join(''); }
+  function drawSteps() { $('e-steps').innerHTML = form.steps.map((s, i) => `<div class="srow"><input id="st-${i}" data-step-i="${i}" data-k="text" value="${esc(s.text)}" maxlength="200" placeholder="Step ${i + 1}" aria-label="Step ${i + 1}"><input type="date" id="sd-${i}" data-step-i="${i}" data-k="due" value="${s.due}" aria-label="Due date for step ${i + 1}"><button type="button" data-act="step-cut" data-i="${i}" aria-label="Remove step ${i + 1}">Remove</button></div>`).join(''); }
+  function fillForm(f, id) {
+    form.id = id || null; form.days = [...(f.days || [])]; form.steps = (f.steps || []).map(s => ({ ...s }));
+    if (!form.steps.length && !id) form.steps = [{ text: '', due: '' }];
+    $('edit-title').textContent = id ? 'Edit goal' : 'New goal';
+    $('presets').innerHTML = id ? '' : `<div class="chips">${presetButtons()}</div>`;
+    $('e-title').value = f.title || ''; $('e-why').value = f.why || ''; $('e-start').value = f.start || ''; $('e-due').value = f.due || '';
+    const who = f.who || ui.who || 'family', known = [['family', 'Family'], ['couple', 'Couple'], ...people.map(p => [p.id, p.name])];
+    $('e-who').innerHTML = options(known.some(k => k[0] === who) ? known : [...known, [who, whoName(who)]], who);
+    $('e-area').innerHTML = options([['', 'None'], ...L.AREAS.map(a => [a, a])], f.area || '');
+    $('e-size').innerHTML = options(Object.entries(L.SIZES).map(([k, s]) => [k, `${s.name}, +${s.points} m`]), f.size || 'M');
+    $('e-delete').hidden = !id; $('e-error').textContent = '';
+    drawDays(); drawSteps();
+  }
+  function openGoal(id, error) {
+    const g = byId(id); if (!g) return;
+    fillForm(g, id); $('e-error').textContent = error || '';
+    if (!$('edit').open) $('edit').showModal();
+  }
+  const readForm = () => ({ title: $('e-title').value.trim(), why: $('e-why').value.trim(), who: $('e-who').value, area: $('e-area').value, size: $('e-size').value, start: $('e-start').value, due: $('e-due').value, days: form.days, steps: form.steps });
+  function saveGoal() {
+    const f = readForm(), g = form.id && byId(form.id), steps = f.steps.map(s => ({ ...s, text: s.text.trim() })).filter(s => s.text);
+    const start = f.start || '2027-01-01';
+    const error = !f.title ? 'Give the goal a name.' : f.due && f.start && f.due < f.start ? 'The due date is before the start date.'
+      : f.due && f.days.length && f.due < start ? 'A weekly rhythm starts on Jan 1, 2027 unless you set an earlier start date.'
+      : g && g.stage !== 'idea' && !f.due ? 'Goals past the idea stage need a due date.' : form.id && !g ? 'Someone deleted this goal.' : '';
+    $('e-error').textContent = error;
+    if (error) return;
+    const map = {};
+    steps.forEach((s, i) => { map[s.id || mint('s')] = { text: s.text, due: s.due || null, order: i, ...(s.id ? {} : { done: null }) }; });
+    const data = { title: f.title, why: f.why, who: f.who, area: f.area, size: f.size, start: f.start || null, due: f.due || null, days: [...f.days].sort(), steps: map };
+    if (g) {
+      for (const s of g.steps) if (!map[s.id]) map[s.id] = null;
+      if (g.stage === 'done' && steps.some(s => !s.done)) Object.assign(data, { stage: 'doing', doneOn: null });
+      change(g, data, 'Goal saved');
+    } else {
+      const id = mint('g');
+      ui.open.add(id); // before saving, which redraws the list
+      store.put('goals', id, { ...data, stage: f.due ? 'planned' : 'idea', created: Date.now() });
+      toast(f.due ? 'Goal added to Planned' : 'Goal added as an idea', () => store.remove('goals', id));
+    }
+    $('edit').close();
+  }
+
+  /* ---- family form ---- */
+  function drawPeople() { $('people').innerHTML = form.people.map((p, i) => `<div class="prow"><input id="pn-${i}" data-person="${i}" value="${esc(p.name)}" maxlength="40" placeholder="Name" aria-label="Name"><label><input type="checkbox" id="pp-${i}" data-partner="${i}" ${p.partner ? 'checked' : ''}>Partner</label><button type="button" data-act="person-cut" data-i="${i}" aria-label="Remove ${esc(p.name || 'person')}">Remove</button></div>`).join(''); }
+  function saveFamily() {
+    const kept = form.people.map(p => ({ ...p, name: p.name.trim() })).filter(p => p.name);
+    const cut = people.filter(p => !kept.some(k => k.id === p.id)), busy = cut.find(p => goals.some(g => g.who === p.id));
+    const error = busy ? `${busy.name} still has goals. Give those to someone else first.` : kept.filter(p => p.partner).length > 2 ? 'Only two people can be partners.' : '';
+    $('f-error').textContent = error;
+    if (error) return;
+    kept.forEach((p, i) => {
+      const data = { name: p.name, partner: !!p.partner, order: i }, old = people.find(x => x.id === p.id);
+      if (!old) store.put('people', mint('p'), data);
+      else if (old.name !== data.name || old.partner !== data.partner || old.order !== i) store.patch('people', p.id, data);
+    });
+    for (const p of cut) { store.remove('people', p.id); if (ui.who === p.id) ui.who = ''; }
+    $('family').close(); render();
+  }
+
+  /* ---- personal calendars ---- */
+  const GOOGLE = 'Google Calendar', tab = mint('t');
+  const eventsFor = who => L.calendarEvents(goals.filter(g => who.includes(g.who)), whoName);
+  // `state` is private to the viewer: which calendar, whose goals, and which events were made there.
+  const cal = { mcp: null, doc: null, state: null, list: null, who: ['family', 'couple'], pick: '', busy: false, paused: false, note: '', ready: false, timer: 0 };
+
+  async function startCalendar() {
+    if (!globalThis.claude?.use) return;
+    const [db, user, mcp] = await Promise.all([store.db, claude.use('user').catch(() => null), claude.use('mcp').catch(() => null)]);
+    const uid = await user?.id();
+    if (!db || !uid || !mcp) return;
+    cal.doc = db.doc(`data/users/${uid}/calendar`);
+    const snap = await cal.doc.get();
+    cal.state = snap.exists ? structuredClone(snap.data()) : null;
+    if (cal.state?.who) cal.who = [...cal.state.who];
+    cal.mcp = mcp; cal.ready = true;
+    drawSync(); syncSoon();
+  }
+  const google = async (tool, input) => (await cal.mcp.callTool(GOOGLE, tool, input, { cache: false })).payload;
+  const problem = e => ({
+    server_not_connected: 'Google Calendar isn’t connected to your Claude account. Add it in Claude’s settings under Connectors, then try again.',
+    needs_reauth: 'Google Calendar needs you to sign in again, in Claude’s settings under Connectors.',
+    selection_required: 'You have more than one Google Calendar connector. Choose which one this page should use, then try again.',
+    approval_required: 'Claude needs your approval before this page can change your calendar.',
+    not_in_manifest: 'This page isn’t allowed to use your Google Calendar.', consent_required: 'This page isn’t allowed to use your Google Calendar yet.',
+    blocked_by_policy: 'Your account doesn’t allow this page to change Google Calendar.',
+    tool_error: 'Google Calendar refused that. Check that you can add events to the calendar you chose.',
+    rate_limited: 'Google Calendar is busy. Wait a minute, then sync again to finish the rest.', held_export: e?.message,
+  })[e?.code] || 'Google Calendar didn’t answer. Sync again to finish; nothing will be added twice.';
+
+  // Runs one job at a time for this person, across all their tabs and devices.
+  async function exclusively(job) {
+    if (cal.busy) return;
+    cal.busy = true; cal.note = 'Syncing…'; drawSync();
+    const lease = ttlMs => cal.doc.acquire({ holder: tab, ttlMs });
+    let held = false;
+    try {
+      held = (await lease(120000)).acquired;
+      if (!held) { cal.note = 'Another tab or device is syncing. Try again in a minute.'; return; }
+      const snap = await cal.doc.get();
+      if (!snap.exists) await cal.doc.set({ on: false });
+      cal.state = structuredClone(snap.data() || {});
+      const patch = async p => { await cal.doc.update(p); cal.state = L.merge(cal.state, p); };
+      let calls = 0;
+      await job(patch, async () => { if (++calls % 20 === 0) await lease(120000); });
+      cal.paused = false;
+    } catch (e) { cal.paused = true; cal.note = problem(e); }
+    finally { if (held) await lease(1000).catch(() => {}); cal.busy = false; drawSync(); }
+  }
+  const syncTo = (who, patch, beat) => Sync.run({ events: eventsFor(who), known: cal.state.events, calendarId: cal.state.calendarId, call: google, save: events => patch({ events }), beat });
+  const isOn = () => !!(cal.state?.on && cal.state.calendarId);
+  const pending = () => Sync.size(Sync.plan(eventsFor(cal.state.who), cal.state.events));
+  const doneNote = () => { cal.note = `In sync at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`; };
+  const syncNow = () => exclusively(async (patch, beat) => { if (isOn()) { await syncTo(cal.state.who, patch, beat); doneNote(); } });
+  // After an error, wait for the person instead of hammering their calendar.
+  function syncSoon() {
+    clearTimeout(cal.timer);
+    if (!cal.ready || !cal.fresh || !isOn() || cal.paused || !pending()) return;
+    cal.timer = setTimeout(async () => { await syncNow(); syncSoon(); }, 3000);
+  }
+  const startSync = () => {
+    const calendarId = $('sync-cal').value, name = $('sync-cal').selectedOptions[0].textContent, who = [...cal.who];
+    return exclusively(async (patch, beat) => {
+      if (cal.state.calendarId && cal.state.calendarId !== calendarId) await syncTo([], patch, beat); // clear the old calendar first
+      await patch({ on: true, calendarId, name, who });
+      await syncTo(who, patch, beat); doneNote();
+    });
+  };
+  const stopSync = () => exclusively(async (patch, beat) => {
+    await patch({ on: false });
+    await syncTo([], patch, beat);
+    cal.note = 'Stopped. The goal events are gone from your calendar.';
+  });
+  async function connect() {
+    cal.note = 'Opening your calendars…'; drawSync();
+    try {
+      const list = []; let pageToken;
+      do { const r = await google('list_calendars', { pageSize: 250, ...(pageToken ? { pageToken } : {}) }); list.push(...(r?.calendars || [])); pageToken = r?.nextPageToken; } while (pageToken);
+      cal.list = list.filter(c => !/#holiday@|#contacts@/.test(c.id)); cal.note = '';
+    } catch (e) { cal.note = problem(e); }
+    drawSync();
+  }
+
+  function drawSync() {
+    const names = [['family', 'Family'], ['couple', 'Couple'], ...people.map(p => [p.id, p.name])];
+    const on = isOn(), off = cal.busy || !cal.fresh ? 'disabled' : '', chosen = cal.pick || cal.state?.calendarId;
+    $('sync-body').innerHTML = `<fieldset><legend>Whose goals</legend><div class="ticks">${names.map(([id, n]) => `<label><input type="checkbox" id="sw-${esc(id)}" data-sync-who="${esc(id)}" ${cal.who.includes(id) ? 'checked' : ''} ${cal.busy ? 'disabled' : ''}>${esc(n)}</label>`).join('')}</div></fieldset>
+      ${cal.ready ? `<h3>Google Calendar</h3><p class="soft">${on ? `Syncing to “${esc(cal.state.name || 'your calendar')}”. Changes go across while someone who syncs has this page open.` : 'Due dates, steps and weekly rhythms appear on the calendar you choose, and follow changes made here. Changes made in Google Calendar don’t come back.'}</p>
+        ${cal.list ? `<label>Calendar<select id="sync-cal">${options(cal.list.map(c => [c.id, c.summary || c.id]), chosen)}</select></label><p class="soft">For a calendar your family shares, only one of you should sync, or everything shows twice.</p>` : ''}
+        <div class="chips">${cal.list ? `<button class="primary" data-act="sync-start" ${off}>${on ? 'Save and sync' : 'Start syncing'}</button>` : `<button class="${on ? '' : 'primary'}" data-act="sync-connect" ${off}>${on ? 'Change calendar or goals' : 'Connect Google Calendar'}</button>`}
+        ${on ? `<button data-act="sync-now" ${off}>Sync now</button>` : ''}${on || Object.values(cal.state?.events || {}).some(Boolean) ? `<button class="danger" data-act="sync-stop" ${off}>Stop and remove events</button>` : ''}</div>`
+        : `<p class="soft">Live Google Calendar sync works on the shared page in Claude, for accounts that can use connectors there.</p>`}
+      <p role="status">${esc(cal.note)}</p>
+      <h3>Apple, Outlook and others</h3><p class="soft">Download a calendar file and import it. It is a copy from today, so download it again after big changes.</p>
+      <div class="chips"><button data-act="ics">Download calendar file</button><button data-act="close">Close</button></div>`;
+  }
+
+  async function exportCalendar() {
+    const data = L.toICS(eventsFor(cal.who)), filename = 'family-goals-2027.ics';
+    try {
+      if (globalThis.claude?.use) {
+        const downloads = await claude.use('downloads');
+        if (!downloads) throw 0;
+        await downloads.save({ filename, data });
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([data], { type: 'text/calendar' })); a.download = filename; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+      cal.note = '';
+    } catch { cal.note = 'The calendar file was not saved.'; }
+    drawSync();
+  }
+
+  /* ---- events ---- */
+  const actions = {
+    new: d => { fillForm({ due: d.due }); $('edit').showModal(); $('e-title').focus(); },
+    edit: d => openGoal(d.id),
+    preset: d => { const p = PRESETS[d.i]; fillForm({ who: $('edit').open ? $('e-who').value : undefined, ...p, steps: p.steps.map(text => ({ text, due: '' })) }); if (!$('edit').open) $('edit').showModal(); },
+    close: () => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); },
+    delete: () => { const g = byId(form.id); $('edit').close(); if (!g) return; store.remove('goals', g.id); toast(`Deleted “${g.title}”`, () => store.put('goals', g.id, g.raw)); },
+    open: d => { if (!ui.open.delete(d.id)) ui.open.add(d.id); render(); },
+    who: d => { ui.who = ui.who === d.id ? '' : d.id; render(); },
+    finish: d => move(byId(d.id), 'done'),
+    move: d => move(byId(d.id), d.stage),
+    undo: () => { const u = undo; $('toast').hidden = true; undo = null; u?.(); },
+    'tick-step': (d, el) => tickStep(byId(d.id), d.step, el.checked),
+    'tick-session': (d, el) => tickSession(byId(d.id), d.date, el.checked),
+    'tick-goal': (d, el) => { move(byId(d.id), el.checked ? 'done' : 'doing'); render(); },
+    month: d => { ui.month = L.addMonths(ui.month, Number(d.n)); ui.day = ui.month + '-01'; render(); },
+    goto: d => { ui.month = d.m; ui.day = d.m + '-01'; render(); },
+    today: () => { ui.day = now(); ui.month = ui.day.slice(0, 7); render(); },
+    day: d => { ui.day = d.date; ui.month = d.date.slice(0, 7); render(); },
+    ics: exportCalendar, sync: () => { drawSync(); $('sync').showModal(); },
+    'sync-connect': connect, 'sync-start': startSync, 'sync-stop': stopSync,
+    'sync-now': () => { cal.paused = false; return syncNow(); },
+    weekday: d => { const i = Number(d.i); form.days = form.days.includes(i) ? form.days.filter(x => x !== i) : [...form.days, i]; drawDays(); $('day-' + i).focus(); },
+    'step-row': () => { form.steps.push({ text: '', due: '' }); drawSteps(); $('st-' + (form.steps.length - 1)).focus(); },
+    'step-cut': d => { form.steps.splice(d.i, 1); drawSteps(); },
+    family: () => { form.people = people.length ? people.map(p => ({ ...p })) : [{ name: '', partner: true }, { name: '', partner: true }]; $('f-error').textContent = ''; drawPeople(); $('family').showModal(); },
+    'person-row': () => { form.people.push({ name: '', partner: false }); drawPeople(); $('pn-' + (form.people.length - 1)).focus(); },
+    'person-cut': d => { form.people.splice(d.i, 1); drawPeople(); },
+  };
+  document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (el) actions[el.dataset.act](el.dataset, el); });
+  document.addEventListener('input', e => {
+    const el = e.target, d = el.dataset;
+    if (d.stepI) form.steps[d.stepI][d.k] = el.value;
+    else if (d.person) form.people[d.person].name = el.value;
+    else if (d.partner) form.people[d.partner].partner = el.checked;
+    else if (d.syncWho) cal.who = el.checked ? [...cal.who, d.syncWho] : cal.who.filter(x => x !== d.syncWho);
+    else if (el.id === 'sync-cal') cal.pick = el.value;
+    else if (d.draft) ui.drafts[d.draft] = el.value;
+    else if (['q', 'f-stage', 'f-area', 'f-sort'].includes(el.id)) drawList();
+  });
+  document.addEventListener('change', e => { if (e.target.dataset.change === 'stage') { move(byId(e.target.dataset.id), e.target.value); render(); } });
+  document.addEventListener('submit', e => {
+    e.preventDefault();
+    if (e.target.id === 'form') return saveGoal();
+    if (e.target.id === 'family-form') return saveFamily();
+    const g = byId(e.target.dataset.id), text = (ui.drafts[g.id] || '').trim();
+    if (!text) return;
+    delete ui.drafts[g.id]; e.target.querySelector('input').value = '';
+    change(g, { steps: { [mint('s')]: { text, done: null, due: null, order: Math.max(-1, ...g.steps.map(s => s.order)) + 1 } }, ...(g.stage === 'done' ? { stage: 'doing', doneOn: null } : {}) }, 'Step added');
+  });
+  let dragged = null;
+  document.addEventListener('dragstart', e => { const c = e.target.closest?.('.gcard'); if (c) { dragged = c.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); } });
+  document.addEventListener('dragover', e => { const c = e.target.closest?.('.col'); for (const x of document.querySelectorAll('.col.over')) if (x !== c) x.classList.remove('over'); if (dragged && c) { e.preventDefault(); c.classList.add('over'); } });
+  document.addEventListener('drop', e => { const c = e.target.closest?.('.col'), g = byId(dragged); if (c && g) { e.preventDefault(); move(g, c.dataset.stage); } });
+  document.addEventListener('dragend', () => { dragged = null; for (const x of document.querySelectorAll('.col.over')) x.classList.remove('over'); });
+  addEventListener('hashchange', render);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); }); // a tab left open overnight picks up the new day
+
+  /* ---- start ---- */
+  $('f-stage').innerHTML = options([['', 'All stages'], ...L.STAGES.map(s => [s.id, s.name])], '');
+  $('f-area').innerHTML = options([['', 'All areas'], ...L.AREAS.map(a => [a, a])], '');
+  const store = createStore({
+    onData(data) {
+      const before = loaded && new Map(goals.map(g => [g.id, g.stage])), camp = L.camp(L.points(goals)).index;
+      ({ goals, people } = data); loaded = true; cal.fresh = data.fresh;
+      render(); syncSoon();
+      if (!before) return;
+      const met = goals.find(g => g.stage === 'done' && g.doneOn === now() && before.has(g.id) && before.get(g.id) !== 'done');
+      const reached = L.camp(L.points(goals));
+      if (met) celebrate(met);
+      else if (reached.index > camp && undo) toast(`You reached ${reached.current.name}`, undo);
+    },
+    onStatus: text => { $('status').textContent = text; },
+    onError: text => toast(text),
+  });
+  render();
+  startCalendar().catch(() => {}); // without it, the calendar file still works
+
+  // When hosted, a new version reloads the page: carry the open form and filters across.
+  const hot = globalThis.claude?.hot;
+  const restore = s => {
+    if (!s?.ui) return;
+    Object.assign(ui, s.ui, { open: new Set(s.ui.open) });
+    for (const [id, v] of Object.entries(s.filters)) $(id).value = v;
+    if (s.goal) { fillForm(s.goal, s.id); $('edit').showModal(); }
+    if (s.people) { form.people = s.people; drawPeople(); $('family').showModal(); }
+    render();
+  };
+  hot?.snapshot?.(() => ({ ui: { ...ui, open: [...ui.open] }, filters: Object.fromEntries(['q', 'f-stage', 'f-area', 'f-sort'].map(i => [i, $(i).value])),
+    goal: $('edit').open ? readForm() : null, id: form.id, people: $('family').open ? form.people : null }));
+  if (hot?.ready) hot.ready(restore); else restore(hot?.data);
+}
