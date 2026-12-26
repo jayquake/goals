@@ -119,7 +119,7 @@ test('reminders stop at the due date or when the goal is done', () => {
   assert.equal(daysOf({ ...remind('week'), stage: 'done', doneOn: '2027-01-10' }).length, 2);
 });
 test('calendar rule repeats exactly as often as the app shows', () => {
-  for (const every of Object.keys(L.REPEATS)) {
+  for (const every of ['day', 'week', 'fortnight', 'month', 'quarter']) {
     const g = remind(every), e = L.calendarEvents([g], () => 'Ana').find(x => x.key === 'g1_remind');
     assert.equal(e.date, daysOf(g)[0]);
     assert.equal(e.time, '18:30');
@@ -130,4 +130,21 @@ test('a daily reminder takes one line in up next, and damaged ones are ignored',
   assert.equal(L.upNext([remind('day')], '2027-01-05').length, 1);
   assert.equal(goal({ remind: { every: 'constructor' } }).remind, null);
   assert.equal(goal({ remind: { every: 'week', time: '99:99', weekday: 9 } }).remind.time, '10:00');
+});
+
+const custom = more => remind('custom', { n: 1, unit: 'week', days: [6], by: 'weekday', nth: 1, dom: 1, ends: 'never', count: 12, ...more });
+test('custom repeats: several weekdays, intervals, month dates and last weekdays', () => {
+  assert.deepEqual(daysOf(custom({ n: 2, days: [1, 4], from: '2027-01-06' })).slice(0, 4), ['2027-01-07', '2027-01-18', '2027-01-21', '2027-02-01']);
+  assert.deepEqual(daysOf(custom({ n: 10, unit: 'day' })).slice(0, 3), ['2027-01-01', '2027-01-11', '2027-01-21']);
+  assert.deepEqual(daysOf(custom({ unit: 'month', by: 'date', dom: 31 })).slice(0, 3), ['2027-01-31', '2027-03-31', '2027-05-31']);
+  assert.deepEqual(daysOf(custom({ unit: 'month', nth: -1, weekday: 5 })).slice(0, 3), ['2027-01-29', '2027-02-26', '2027-03-26']);
+});
+test('custom repeats end on a date, after a number of times, or with the goal, whichever is first', () => {
+  assert.equal(daysOf(custom({ ends: 'on', until: '2027-01-16' })).length, 3);
+  assert.equal(daysOf(custom({ ends: 'after', count: 5 })).length, 5);
+  assert.equal(daysOf(goal({ due: '2027-01-10', remind: custom({ ends: 'after', count: 5 }).remind })).length, 2);
+});
+test('damaged custom repeats fall back to something sensible', () => {
+  const r = L.normalizeRemind({ every: 'custom', n: 0, unit: 'eon', days: 'x', nth: 9, ends: 'on', until: 'never', count: -1 });
+  assert.deepEqual([r.n, r.unit, r.days, r.nth, r.ends, r.count], [1, 'week', [6], 1, 'never', 12]);
 });

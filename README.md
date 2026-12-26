@@ -10,7 +10,7 @@ A goal has a due date or is ongoing. The family's monthly goal review falls on t
 
 Steps (+15 m), check-ins (+5 m) and finished goals (+100 m) climb a 2,027 m mountain. Finishing a goal sets off confetti.
 
-Each goal can also have its own reminder: daily, weekly, every two weeks, monthly or every three months. In the app it shows on the calendar and in a banner on the day. Phone notifications come from Google Calendar sync or the calendar file.
+Each goal can also have its own reminder: daily, weekly, every two weeks, monthly, every three months, or a custom repeat like Google Calendar's (every N days, weeks or months, several weekdays, a date or the nth weekday, and an end). In the app it shows on the calendar and in a banner on the day. Phone notifications come from Google Calendar sync or the calendar file.
 
 **Text messages are not built.** The goal form has a disabled option for them. They need a server that runs on a schedule and an SMS provider. That server can use `hasReminder` in `js/logic.js` to find the goals due for a reminder on a given day, and `remind.time` for the hour.
 

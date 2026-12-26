@@ -7,7 +7,13 @@
   const long = d => fmt(d, { weekday: 'long', month: 'long', day: 'numeric' });
   const LONG_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const clock = t => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' }).format(new Date(`2027-01-01T${t}:00Z`));
-  const remindText = r => `${L.REPEATS[r.every]}${r.every === 'day' ? '' : ` on ${['month', 'quarter'].includes(r.every) ? 'the first ' : ''}${LONG_DAYS[r.weekday]}`} at ${clock(r.time)}`;
+  const NTH = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', '-1': 'last' };
+  const listed = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1));
+  function remindText(r) {
+    if (r.every !== 'custom') return `${L.REPEATS[r.every]}${r.every === 'day' ? '' : ` on ${['month', 'quarter'].includes(r.every) ? 'the first ' : ''}${LONG_DAYS[r.weekday]}`} at ${clock(r.time)}`;
+    const on = r.unit === 'week' ? ' on ' + listed(r.days.map(d => LONG_DAYS[d])) : r.unit === 'month' ? (r.by === 'date' ? ` on day ${r.dom}` : ` on the ${NTH[r.nth]} ${LONG_DAYS[r.weekday]}`) : '';
+    return `Every ${r.n > 1 ? `${r.n} ${r.unit}s` : r.unit}${on} at ${clock(r.time)}${r.ends === 'on' ? `, until ${short(r.until)}` : r.ends === 'after' ? `, ${r.count} ${r.count === 1 ? 'time' : 'times'}` : ''}`;
+  }
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const COLORS = ['light-dark(#0f7284,#6fd0e0)', 'light-dark(#b8560b,#ffab66)', 'light-dark(#7b3f98,#d9a5f0)', 'light-dark(#2f6db5,#8fc1ff)', 'light-dark(#8a6a00,#ecc94b)', 'light-dark(#a8326e,#ff9ac6)', 'light-dark(#4a5f3a,#b3d39a)'];
 
@@ -15,7 +21,7 @@
   const now = () => L.today();
   const ui = { who: '', open: new Set(), drafts: {}, day: now(), month: now() < '2027-01-01' ? '2027-01' : now().slice(0, 7) };
   if (!ui.day.startsWith(ui.month)) ui.day = ui.month + '-01';
-  const form = { id: null, days: [], steps: [], people: [] };
+  const form = { id: null, days: [], steps: [], people: [], remindDays: [] };
 
   const byId = id => goals.find(g => g.id === id);
   const color = who => (who === 'family' ? 'var(--red)' : COLORS[Math.max(0, people.findIndex(p => p.id === who)) % COLORS.length]);
@@ -187,21 +193,39 @@
   function drawDays() { $('e-days').innerHTML = DAYS.map((d, i) => `<button type="button" id="day-${i}" data-act="weekday" data-i="${i}" aria-pressed="${form.days.includes(i)}">${d}</button>`).join(''); }
   function drawSteps() { $('e-steps').innerHTML = form.steps.map((s, i) => `<div class="srow"><input id="st-${i}" data-step-i="${i}" data-k="text" value="${esc(s.text)}" maxlength="200" placeholder="Step ${i + 1}" aria-label="Step ${i + 1}"><input type="date" id="sd-${i}" data-step-i="${i}" data-k="due" value="${s.due}" aria-label="Due date for step ${i + 1}"><button type="button" data-act="step-cut" data-i="${i}" aria-label="Remove step ${i + 1}">Remove</button></div>`).join(''); }
   function readRemind() {
-    const every = $('e-remind').value;
-    return every ? { every, weekday: Number($('e-remind-day').value), time: $('e-remind-time').value || '10:00' } : null;
+    const every = $('e-remind').value, custom = every === 'custom', num = id => Number($(id).value);
+    if (!every) return null;
+    const base = { every, weekday: num(custom ? 'rc-weekday' : 'e-remind-day'), time: $('e-remind-time').value || '10:00' };
+    return !custom ? base : { ...base, n: num('rc-n'), unit: $('rc-unit').value, days: [...form.remindDays].sort(), by: $('rc-by').value === 'date' ? 'date' : 'weekday',
+      nth: $('rc-by').value === 'date' ? 1 : num('rc-by'), dom: num('rc-dom'), ends: document.querySelector('[name=rc-ends]:checked').value, until: $('rc-until').value || null, count: num('rc-count') };
+  }
+  function remindProblem(r) {
+    if (r?.every !== 'custom') return '';
+    const whole = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
+    return !whole(r.n, 99) ? 'Repeat every 1 to 99.' : r.unit === 'week' && !r.days.length ? 'Choose at least one day for the reminder.'
+      : r.unit === 'month' && r.by === 'date' && !whole(r.dom, 31) ? 'Choose a day of the month from 1 to 31.'
+      : r.ends === 'on' && !r.until ? 'Choose the date the reminder ends.' : r.ends === 'after' && !whole(r.count, 999) ? 'The reminder can repeat 1 to 999 times.' : '';
   }
   // The reminder as it would be saved. An unchanged one keeps its first date, so past reminders stay put.
   function planRemind(f, g) {
     if (!f.remind) return null;
-    const old = g?.remind, start = f.start || '2027-01-01';
-    const same = old && ['every', 'weekday', 'time'].every(k => old[k] === f.remind[k]) && g.start === f.start;
-    return { ...f.remind, from: same && old.from ? old.from : start > now() ? start : now() };
+    const next = L.normalizeRemind(f.remind), old = g?.remind, start = f.start || '2027-01-01';
+    const same = old?.from && g.start === f.start && JSON.stringify({ ...old, from: '' }) === JSON.stringify(next);
+    const saved = { ...next, from: same ? old.from : start > now() ? start : now() };
+    return 'until' in saved ? { ...saved, until: saved.until || null } : saved;
   }
+  const remindDates = (f, g) => L.reminders({ start: f.start, due: f.due, stage: 'planned', remind: planRemind(f, g) });
   function drawRemind() {
-    const r = readRemind(), f = readForm();
-    $('l-remind-day').hidden = !r || r.every === 'day'; $('l-remind-time').hidden = !r;
-    $('remind-day-label').textContent = r && ['month', 'quarter'].includes(r.every) ? 'On the first' : 'On';
-    $('remind-first').textContent = r ? `First one: ${long(L.firstReminder({ start: f.start, remind: planRemind(f, form.id && byId(form.id)) }))} at ${clock(r.time)}` : '';
+    const f = readForm(), r = f.remind, custom = r?.every === 'custom', problem = remindProblem(r);
+    $('l-remind-day').hidden = !r || custom || r.every === 'day'; $('l-remind-time').hidden = !r; $('remind-custom').hidden = !custom;
+    $('remind-day-label').textContent = ['month', 'quarter'].includes(r?.every) ? 'On the first' : 'On';
+    for (const [id, n] of [['day', 'day'], ['week', 'week'], ['month', 'month']]) $('rc-unit').querySelector(`[value=${id}]`).textContent = Number($('rc-n').value) > 1 ? n + 's' : n;
+    $('rc-week').hidden = $('rc-unit').value !== 'week'; $('rc-month').hidden = $('rc-unit').value !== 'month';
+    const byDate = $('rc-by').value === 'date';
+    $('rc-dom').hidden = !byDate; $('rc-weekday').hidden = byDate;
+    $('rc-days').innerHTML = LONG_DAYS.map((d, i) => `<button type="button" id="rd-${i}" data-act="remind-day" data-i="${i}" aria-pressed="${form.remindDays.includes(i)}" aria-label="${d}">${d[0]}</button>`).join('');
+    const dates = r && !problem ? remindDates(f, form.id && byId(form.id)) : [];
+    $('remind-first').textContent = !r ? '' : problem || (dates.length ? `First one: ${long(dates[0])} at ${clock(r.time)}. ${dates.length === 1 ? 'It happens once.' : `${dates.length} in all, the last on ${short(dates.at(-1))}.`}` : 'No reminder falls before this ends.');
   }
   function drawWho(who) {
     const known = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
@@ -216,6 +240,12 @@
     $('e-remind').innerHTML = options([['', 'No reminder'], ...Object.entries(L.REPEATS)], f.remind?.every || '');
     $('e-remind-day').innerHTML = options(LONG_DAYS.map((d, i) => [String(i), d]), String(f.remind?.weekday ?? 6));
     $('e-remind-time').value = f.remind?.time || '10:00';
+    const c = f.remind?.every === 'custom' ? f.remind : { n: 1, unit: 'week', days: [f.remind?.weekday ?? 6], by: 'weekday', nth: 1, weekday: f.remind?.weekday ?? 6, dom: 1, ends: 'never', count: 12 };
+    form.remindDays = [...c.days];
+    $('rc-n').value = c.n; $('rc-unit').value = c.unit; $('rc-dom').value = c.dom; $('rc-until').value = c.until || ''; $('rc-count').value = c.count;
+    $('rc-by').innerHTML = options([['date', 'On day'], ...['1', '2', '3', '4', '-1'].map(k => [k, 'On the ' + NTH[k]])], c.by === 'date' ? 'date' : String(c.nth));
+    $('rc-weekday').innerHTML = options(LONG_DAYS.map((d, i) => [String(i), d]), String(c.weekday));
+    $('rc-ends-' + c.ends).checked = true;
     $('e-area').innerHTML = options([['', 'None'], ...L.AREAS.map(a => [a, a])], f.area || '');
     $('e-delete').hidden = !id; $('e-error').textContent = '';
     drawDays(); drawSteps(); drawRemind();
@@ -233,7 +263,7 @@
     const start = f.start || '2027-01-01', remind = planRemind(f, g);
     const error = !f.title ? 'Give the goal a name.' : f.due && f.start && f.due < f.start ? 'The due date is before the start date.'
       : f.due && f.days.length && f.due < start ? 'A weekly rhythm starts on Jan 1, 2027 unless you set an earlier start date.'
-      : g && g.stage !== 'idea' && !f.due && !f.ongoing ? 'Goals past the idea stage need a due date, or Ongoing.' : remind && f.due && L.firstReminder({ remind }) > f.due ? 'No reminder falls before the due date. Choose a more frequent one or another day.' : form.id && !g ? 'Someone deleted this goal.' : '';
+      : g && g.stage !== 'idea' && !f.due && !f.ongoing ? 'Goals past the idea stage need a due date, or Ongoing.' : remindProblem(f.remind) || (remind && !remindDates(f, g).length) ? remindProblem(f.remind) || 'No reminder falls before the goal or the reminder ends. Choose a more frequent one.' : form.id && !g ? 'Someone deleted this goal.' : '';
     $('e-error').textContent = error;
     if (error) return;
     const map = {}, scheduled = f.due || f.ongoing;
@@ -406,6 +436,7 @@
     'sync-connect': connect, 'sync-start': startSync, 'sync-stop': stopSync,
     'sync-now': () => { cal.paused = false; return syncNow(); },
     weekday: d => { const i = Number(d.i); form.days = form.days.includes(i) ? form.days.filter(x => x !== i) : [...form.days, i]; if (form.days.length && !$('e-due').value) { $('e-ongoing').checked = true; $('e-due').disabled = true; } drawDays(); $('day-' + i).focus(); },
+    'remind-day': d => { const i = Number(d.i); form.remindDays = form.remindDays.includes(i) ? form.remindDays.filter(x => x !== i) : [...form.remindDays, i]; drawRemind(); $('rd-' + i).focus(); },
     'step-row': () => { form.steps.push({ text: '', due: '' }); drawSteps(); $('st-' + (form.steps.length - 1)).focus(); },
     'step-cut': d => { form.steps.splice(d.i, 1); drawSteps(); },
     family: () => { form.people = people.length ? people.map(p => ({ ...p })) : [{ name: '' }, { name: '' }]; $('f-error').textContent = ''; drawPeople(); $('family').showModal(); },
@@ -417,10 +448,14 @@
     const el = e.target, d = el.dataset;
     if (d.stepI) form.steps[d.stepI][d.k] = el.value;
     else if (d.person) form.people[d.person].name = el.value;
-    else if (el.id === 'e-ongoing') $('e-due').disabled = el.checked;
+    else if (el.id === 'e-ongoing') { $('e-due').disabled = el.checked; drawRemind(); }
     else if (d.syncWho) cal.who = el.checked ? [...cal.who, d.syncWho] : cal.who.filter(x => x !== d.syncWho);
     else if (el.id === 'sync-cal') cal.pick = el.value;
-    else if (['e-remind', 'e-remind-day', 'e-remind-time', 'e-start'].includes(el.id)) drawRemind();
+    else if (/^(e-remind|rc-)|^e-(start|due)$/.test(el.id)) {
+      if (el.id === 'rc-until') $('rc-ends-on').checked = true;
+      if (el.id === 'rc-count') $('rc-ends-after').checked = true;
+      drawRemind();
+    }
     else if (d.draft) ui.drafts[d.draft] = el.value;
     else if (['q', 'f-stage', 'f-area', 'f-sort'].includes(el.id)) drawList();
   });

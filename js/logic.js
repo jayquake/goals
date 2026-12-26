@@ -9,7 +9,7 @@
   ];
   const AREAS = ['Health', 'Money', 'Career', 'Home', 'Learning', 'People', 'Adventure'];
   const GOAL_POINTS = 100, STEP_POINTS = 15, CHECKIN_POINTS = 5, SUMMIT = 2027;
-  const REPEATS = { day: 'Every day', week: 'Every week', fortnight: 'Every two weeks', month: 'Every month', quarter: 'Every three months' };
+  const REPEATS = { day: 'Every day', week: 'Every week', fortnight: 'Every two weeks', month: 'Every month', quarter: 'Every three months', custom: 'Custom…' };
   const CAMPS = [
     { at: 0, name: 'Valley' }, { at: 250, name: 'Treeline' }, { at: 600, name: 'Alpine hut' },
     { at: 1050, name: 'Ridge' }, { at: 1550, name: 'High camp' }, { at: SUMMIT, name: 'Summit' },
@@ -45,6 +45,18 @@
     return out;
   }
 
+  function normalizeRemind(r) {
+    if (!isObject(r) || !Object.hasOwn(REPEATS, r.every)) return null;
+    const whole = (v, min, max, other) => (Number.isInteger(v) && v >= min && v <= max ? v : other), date = v => (isDate(v) ? v : '');
+    const weekday = whole(r.weekday, 0, 6, 6);
+    const base = { every: r.every, weekday, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) ? r.time : '10:00', from: date(r.from) };
+    if (r.every !== 'custom') return base;
+    const days = Array.isArray(r.days) ? [...new Set(r.days)].filter(d => whole(d, 0, 6, null) !== null).sort() : [];
+    const until = date(r.until), ends = r.ends === 'on' && until ? 'on' : r.ends === 'after' ? 'after' : 'never';
+    return { ...base, n: whole(r.n, 1, 99, 1), unit: ['day', 'week', 'month'].includes(r.unit) ? r.unit : 'week', days: days.length ? days : [weekday],
+      by: r.by === 'date' ? 'date' : 'weekday', nth: r.nth === -1 ? -1 : whole(r.nth, 1, 4, 1), dom: whole(r.dom, 1, 31, 1), ends, until, count: whole(r.count, 1, 999, 12) };
+  }
+
   // Stored data can come from other people or older versions, so give every field a safe shape.
   function normalize(id, raw) {
     const text = v => (typeof v === 'string' ? v : '');
@@ -55,9 +67,7 @@
       .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     const days = Array.isArray(raw.days) ? [...new Set(raw.days)].filter(d => Number.isInteger(d) && d >= 0 && d < 7).sort() : [];
     // Weekly days without a due date simply keep going, so they are on the calendar straight away.
-    const r = isObject(raw.remind) && Object.hasOwn(REPEATS, raw.remind.every) ? raw.remind : null;
-    const remind = r && { every: r.every, weekday: Number.isInteger(r.weekday) && r.weekday >= 0 && r.weekday < 7 ? r.weekday : 6,
-      time: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) ? r.time : '10:00', from: date(r.from) };
+    const remind = normalizeRemind(raw.remind);
     const ongoing = raw.ongoing === true || (days.length > 0 && !date(raw.due));
     return {
       id, title: text(raw.title) || 'Untitled goal',
@@ -160,36 +170,45 @@
     return d <= (g.stage === 'done' ? g.doneOn : g.due || '2027-12-31');
   }
 
-  /* A goal's own reminder: every day, or on one weekday every week, two weeks, month (its first such day)
-     or three months. It runs from `remind.from` until the goal is due, done or the year ends. */
-  const reminderEnd = g => (g.stage === 'done' ? g.doneOn : g.due || '2027-12-31');
-  function firstReminder(g) {
-    let d = g.remind.from || rhythmStart(g);
-    const { every, weekday: w } = g.remind;
-    if (every !== 'day') while (weekday(d) !== w || (['month', 'quarter'].includes(every) && Number(d.slice(8)) > 7)) d = addDays(d, 1);
-    return d;
+  /* A goal's own reminder. The quick choices and the custom one all become the same repeat rule:
+     every `n` days, weeks (on `days`) or months (on date `dom`, or on the `nth` weekday, -1 for the last). */
+  function repeatOf(r) {
+    if (r.every === 'custom') return r;
+    const w = { days: [r.weekday], by: 'weekday', nth: 1, weekday: r.weekday, ends: 'never' };
+    return { day: { ...w, n: 1, unit: 'day' }, week: { ...w, n: 1, unit: 'week' }, fortnight: { ...w, n: 2, unit: 'week' },
+      month: { ...w, n: 1, unit: 'month' }, quarter: { ...w, n: 3, unit: 'month' } }[r.every];
   }
-  function hasReminder(g, d) {
-    if (!g.remind || d > reminderEnd(g)) return false;
-    const first = firstReminder(g), { every, weekday: w } = g.remind;
-    if (d < first) return false;
-    if (every === 'day') return true;
-    if (weekday(d) !== w) return false;
-    if (every === 'week') return true;
-    if (every === 'fortnight') return daysBetween(first, d) % 14 === 0;
-    if (Number(d.slice(8)) > 7) return false;
-    const months = x => Number(x.slice(0, 4)) * 12 + Number(x.slice(5, 7));
-    return every === 'month' || (months(d) - months(first)) % 3 === 0;
+  const monthNumber = d => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+  const cache = new WeakMap();
+  // Every date the reminder falls on: from `remind.from` until it ends, the goal is due or done, or the year is over.
+  function reminders(g) {
+    if (!g.remind) return [];
+    if (cache.has(g)) return cache.get(g);
+    const r = repeatOf(g.remind), out = [];
+    const limits = [g.stage === 'done' ? g.doneOn : g.due, r.ends === 'on' ? r.until : ''].filter(Boolean).sort();
+    const end = limits[0] || '2027-12-31', most = r.ends === 'after' ? r.count : Infinity;
+    const fits = d => {
+      if (r.unit === 'day') return true;
+      if (r.unit === 'week') return r.days.includes(weekday(d));
+      const day = Number(d.slice(8));
+      if (r.by === 'date') return day === r.dom;
+      return weekday(d) === r.weekday && (r.nth === -1 ? addDays(d, 7).slice(0, 7) !== d.slice(0, 7) : Math.ceil(day / 7) === r.nth);
+    };
+    const steps = (first, d) => (r.unit === 'day' ? daysBetween(first, d) : r.unit === 'week' ? daysBetween(weekStart(first), weekStart(d)) / 7 : monthNumber(d) - monthNumber(first));
+    for (let d = g.remind.from || rhythmStart(g); d <= end && out.length < most; d = addDays(d, 1)) if (fits(d) && (!out.length || steps(out[0], d) % r.n === 0)) out.push(d);
+    cache.set(g, out);
+    return out;
   }
+  const hasReminder = (g, d) => reminders(g).includes(d);
   function reminderEvent(g, who) {
-    if (!g.remind) return null;
-    const first = firstReminder(g), end = reminderEnd(g), by = BYDAY[g.remind.weekday];
-    let count = 0;
-    for (let d = first; d <= end; d = addDays(d, 1)) if (hasReminder(g, d)) count++;
-    if (!count) return null;
-    const rule = { day: 'FREQ=DAILY', week: `FREQ=WEEKLY;BYDAY=${by}`, fortnight: `FREQ=WEEKLY;INTERVAL=2;BYDAY=${by}`,
-      month: `FREQ=MONTHLY;BYDAY=1${by}`, quarter: `FREQ=MONTHLY;INTERVAL=3;BYDAY=1${by}` }[g.remind.every];
-    return { key: g.id + '_remind', date: first, time: g.remind.time, rule: `RRULE:${rule};COUNT=${count}`, summary: `Reminder: ${g.title}${who}`, note: '' };
+    const dates = reminders(g);
+    if (!dates.length) return null;
+    const r = repeatOf(g.remind), parts = [`FREQ=${{ day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY' }[r.unit]}`];
+    if (r.n > 1) parts.push(`INTERVAL=${r.n}`);
+    if (r.unit === 'week') parts.push(`BYDAY=${r.days.map(d => BYDAY[d]).join(',')}`);
+    if (r.unit === 'week' && r.days.length > 1) parts.push('WKST=SU');
+    if (r.unit === 'month') parts.push(r.by === 'date' ? `BYMONTHDAY=${r.dom}` : `BYDAY=${r.nth}${BYDAY[r.weekday]}`);
+    return { key: g.id + '_remind', date: dates[0], time: g.remind.time, rule: `RRULE:${parts.join(';')};COUNT=${dates.length}`, summary: `Reminder: ${g.title}${who}`, note: '' };
   }
 
   // Everything on the calendar for one day.
@@ -271,7 +290,7 @@
     return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
   }
 
-  const api = { REPEATS, firstReminder, hasReminder, STAGES, AREAS, GOAL_POINTS, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
+  const api = { REPEATS, normalizeRemind, reminders, hasReminder, STAGES, AREAS, GOAL_POINTS, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
     merge, inverse, normalize, stageIndex, blocker, progress, percent, normalizePerson, groups, points, camp, streak, bestStreak, badges, hasSession, REVIEW, isReview, reviewEvent, itemsOn, upNext, monthGrid, calendarEvents, toICS };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(globalThis);
