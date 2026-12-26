@@ -66,3 +66,8 @@ test('the monthly review is a timed event with a notification, made once', async
   const [e] = w.cal.values();
   assert.deepEqual([e.startTime, e.endTime, e.allDay, e.overrideReminders], ['2027-01-02T10:00:00', '2027-01-02T10:30:00', undefined, [{ method: 'popup', minutes: 0 }]]);
 });
+test('a late reminder ends the next day', async () => {
+  const w = world();
+  await w.sync([goal({ days: [], steps: {}, remind: { every: 'month', weekday: 6, time: '23:45', from: '2027-01-01' } })]);
+  assert.ok([...w.cal.values()].some(e => e.startTime === '2027-01-02T23:45:00' && e.endTime === '2027-01-03T00:15:00'));
+});

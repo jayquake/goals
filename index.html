@@ -35,7 +35,7 @@
   <button class="primary" data-act="new">New goal</button>
 </div>
 <main>
-  <p id="reminder" hidden><b>Today is your monthly goal review.</b> Sit down together: what is done, what is stuck, what comes next?</p>
+  <div id="reminder" hidden><p id="review-today"><b>Today is your monthly goal review.</b> Sit down together: what is done, what is stuck, what comes next?</p><p id="goals-today"></p></div>
   <section id="groups" aria-label="Progress by person"></section>
   <section id="view-list" hidden>
     <div id="upnext"></div>
@@ -65,6 +65,10 @@
     </div>
     <label class="check"><input type="checkbox" id="e-ongoing">Ongoing, no due date</label>
     <fieldset><legend>Weekly rhythm, if it has one</legend><div id="e-days"></div></fieldset>
+    <fieldset><legend>Reminder</legend>
+      <div class="fields"><label>How often<select id="e-remind"></select></label><label id="l-remind-day"><span id="remind-day-label">On</span><select id="e-remind-day"></select></label><label id="l-remind-time">At<input type="time" id="e-remind-time"></label></div>
+      <p id="remind-first" class="soft"></p>
+      <label class="check"><input type="checkbox" id="e-sms" disabled>Text message too (not set up yet)</label></fieldset>
     <fieldset><legend>Plan: steps to complete</legend><div id="e-steps"></div><button type="button" data-act="step-row">Add a step</button></fieldset>
     <p id="e-error" class="error" role="alert"></p>
     <div class="actions"><button type="button" class="danger" id="e-delete" data-act="delete">Delete goal</button><button type="button" data-act="close">Cancel</button><button class="primary">Save goal</button></div>

@@ -9,6 +9,7 @@
   ];
   const AREAS = ['Health', 'Money', 'Career', 'Home', 'Learning', 'People', 'Adventure'];
   const GOAL_POINTS = 100, STEP_POINTS = 15, CHECKIN_POINTS = 5, SUMMIT = 2027;
+  const REPEATS = { day: 'Every day', week: 'Every week', fortnight: 'Every two weeks', month: 'Every month', quarter: 'Every three months' };
   const CAMPS = [
     { at: 0, name: 'Valley' }, { at: 250, name: 'Treeline' }, { at: 600, name: 'Alpine hut' },
     { at: 1050, name: 'Ridge' }, { at: 1550, name: 'High camp' }, { at: SUMMIT, name: 'Summit' },
@@ -54,6 +55,9 @@
       .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     const days = Array.isArray(raw.days) ? [...new Set(raw.days)].filter(d => Number.isInteger(d) && d >= 0 && d < 7).sort() : [];
     // Weekly days without a due date simply keep going, so they are on the calendar straight away.
+    const r = isObject(raw.remind) && Object.hasOwn(REPEATS, raw.remind.every) ? raw.remind : null;
+    const remind = r && { every: r.every, weekday: Number.isInteger(r.weekday) && r.weekday >= 0 && r.weekday < 7 ? r.weekday : 6,
+      time: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) ? r.time : '10:00', from: date(r.from) };
     const ongoing = raw.ongoing === true || (days.length > 0 && !date(raw.due));
     return {
       id, title: text(raw.title) || 'Untitled goal',
@@ -61,7 +65,7 @@
       area: AREAS.includes(raw.area) ? raw.area : '',
       stage: STAGES.some(s => s.id === raw.stage) ? raw.stage : 'idea',
       start: date(raw.start), due: ongoing ? '' : date(raw.due), ongoing, doneOn: date(raw.doneOn),
-      days,
+      days, remind,
       checkins: Object.entries(isObject(raw.checkins) ? raw.checkins : {}).filter(([d, on]) => on === true && isDate(d)).map(([d]) => d).sort(),
       steps, created: Number(raw.created) || 0, raw,
     };
@@ -148,11 +152,44 @@
     ].map(b => ({ ...b, have: Math.min(b.have, b.need), earned: b.have >= b.need }));
   }
 
+  const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
   const rhythmStart = g => g.start || '2027-01-01';
   function hasSession(g, d) {
     if (g.checkins.includes(d)) return true;
     if (!g.days.includes(weekday(d)) || d < rhythmStart(g)) return false;
     return d <= (g.stage === 'done' ? g.doneOn : g.due || '2027-12-31');
+  }
+
+  /* A goal's own reminder: every day, or on one weekday every week, two weeks, month (its first such day)
+     or three months. It runs from `remind.from` until the goal is due, done or the year ends. */
+  const reminderEnd = g => (g.stage === 'done' ? g.doneOn : g.due || '2027-12-31');
+  function firstReminder(g) {
+    let d = g.remind.from || rhythmStart(g);
+    const { every, weekday: w } = g.remind;
+    if (every !== 'day') while (weekday(d) !== w || (['month', 'quarter'].includes(every) && Number(d.slice(8)) > 7)) d = addDays(d, 1);
+    return d;
+  }
+  function hasReminder(g, d) {
+    if (!g.remind || d > reminderEnd(g)) return false;
+    const first = firstReminder(g), { every, weekday: w } = g.remind;
+    if (d < first) return false;
+    if (every === 'day') return true;
+    if (weekday(d) !== w) return false;
+    if (every === 'week') return true;
+    if (every === 'fortnight') return daysBetween(first, d) % 14 === 0;
+    if (Number(d.slice(8)) > 7) return false;
+    const months = x => Number(x.slice(0, 4)) * 12 + Number(x.slice(5, 7));
+    return every === 'month' || (months(d) - months(first)) % 3 === 0;
+  }
+  function reminderEvent(g, who) {
+    if (!g.remind) return null;
+    const first = firstReminder(g), end = reminderEnd(g), by = BYDAY[g.remind.weekday];
+    let count = 0;
+    for (let d = first; d <= end; d = addDays(d, 1)) if (hasReminder(g, d)) count++;
+    if (!count) return null;
+    const rule = { day: 'FREQ=DAILY', week: `FREQ=WEEKLY;BYDAY=${by}`, fortnight: `FREQ=WEEKLY;INTERVAL=2;BYDAY=${by}`,
+      month: `FREQ=MONTHLY;BYDAY=1${by}`, quarter: `FREQ=MONTHLY;INTERVAL=3;BYDAY=1${by}` }[g.remind.every];
+    return { key: g.id + '_remind', date: first, time: g.remind.time, rule: `RRULE:${rule};COUNT=${count}`, summary: `Reminder: ${g.title}${who}`, note: '' };
   }
 
   // Everything on the calendar for one day.
@@ -161,6 +198,7 @@
     for (const g of goals) {
       if (g.due === d) out.push({ kind: 'goal', goal: g, date: d, text: g.title, done: g.stage === 'done' });
       for (const s of g.steps) if (s.due === d) out.push({ kind: 'step', goal: g, step: s, date: d, text: s.text, done: !!s.done });
+      if (hasReminder(g, d)) out.push({ kind: 'reminder', goal: g, date: d, text: g.title, done: false });
       if (hasSession(g, d)) out.push({ kind: 'session', goal: g, date: d, text: g.title, done: g.checkins.includes(d) });
     }
     return out;
@@ -180,7 +218,8 @@
     ]).sort((a, b) => (a.date < b.date ? -1 : 1));
     const soon = [];
     for (let i = 0; i < days; i++) soon.push(...itemsOn(goals, addDays(now, i)).filter(x => !x.done || x.date === now));
-    return [...late, ...soon];
+    const seen = new Set(); // only the next reminder of each goal, or a daily one would fill the list
+    return [...late, ...soon.filter(x => x.kind !== 'reminder' || (!seen.has(x.goal.id) && seen.add(x.goal.id)))];
   }
 
   // The 42 days (or fewer) of a month grid, Sunday first.
@@ -209,11 +248,13 @@
       const who = ` (${nameOf(g.who)})`, mark = on => (on ? 'Done: ' : '');
       if (g.due) out.push({ key: g.id, date: g.due, rule: '', summary: (mark(g.stage === 'done') || 'Goal due: ') + g.title + who, note: '' });
       for (const s of g.steps) if (s.due) out.push({ key: `${g.id}_${s.id}`, date: s.due, rule: '', summary: mark(s.done) + s.text + who, note: 'Step for: ' + g.title });
+      const reminder = reminderEvent(g, who);
+      if (reminder) out.push(reminder);
       if (!g.days.length) continue;
       const until = g.stage === 'done' ? g.doneOn : g.due || '2027-12-31';
       let d = rhythmStart(g);
       while (!g.days.includes(weekday(d))) d = addDays(d, 1); // the first event must fall on a rhythm day
-      const by = g.days.map(x => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][x]).join(',');
+      const by = g.days.map(x => BYDAY[x]).join(',');
       if (d <= until) out.push({ key: g.id + '_rhythm', date: d, rule: `RRULE:FREQ=WEEKLY;BYDAY=${by};UNTIL=${compact(until)}`, summary: g.title + who, note: '' });
     }
     return out;
@@ -230,7 +271,7 @@
     return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
   }
 
-  const api = { STAGES, AREAS, GOAL_POINTS, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
+  const api = { REPEATS, firstReminder, hasReminder, STAGES, AREAS, GOAL_POINTS, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
     merge, inverse, normalize, stageIndex, blocker, progress, percent, normalizePerson, groups, points, camp, streak, bestStreak, badges, hasSession, REVIEW, isReview, reviewEvent, itemsOn, upNext, monthGrid, calendarEvents, toICS };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(globalThis);

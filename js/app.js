@@ -5,6 +5,9 @@
   const fmt = (d, o) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...o }).format(L.toUTC(d));
   const short = d => fmt(d, { month: 'short', day: 'numeric', ...(d.startsWith('2027') ? {} : { year: 'numeric' }) });
   const long = d => fmt(d, { weekday: 'long', month: 'long', day: 'numeric' });
+  const LONG_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const clock = t => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' }).format(new Date(`2027-01-01T${t}:00Z`));
+  const remindText = r => `${L.REPEATS[r.every]}${r.every === 'day' ? '' : ` on ${['month', 'quarter'].includes(r.every) ? 'the first ' : ''}${LONG_DAYS[r.weekday]}`} at ${clock(r.time)}`;
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const COLORS = ['light-dark(#0f7284,#6fd0e0)', 'light-dark(#b8560b,#ffab66)', 'light-dark(#7b3f98,#d9a5f0)', 'light-dark(#2f6db5,#8fc1ff)', 'light-dark(#8a6a00,#ecc94b)', 'light-dark(#a8326e,#ff9ac6)', 'light-dark(#4a5f3a,#b3d39a)'];
 
@@ -58,10 +61,12 @@
 
   /* ---- drawing ---- */
   const meter = (pct, c) => `<span class="meter" style="--c:${c}"><i style="width:${pct}%"></i></span>`;
+  const BELL = '<svg class="bell" viewBox="0 0 24 24" role="img" aria-label="Reminder"><path d="M12 2a2 2 0 0 0-2 2v.6A6.5 6.5 0 0 0 5.500 11v4L3.500 18h17l-2-3v-4A6.500 6.500 0 0 0 14 4.600V4a2 2 0 0 0-2-2ZM9.500 19.500a2.500 2.500 0 0 0 5 0Z"/></svg>';
   function itemRow(x, showDate) {
     const t = now(), g = x.goal, late = x.date < t && !x.done && x.kind !== 'session';
-    const tag = x.kind === 'goal' ? 'Goal due' : x.kind === 'step' ? g.title : 'Weekly rhythm';
+    const tag = x.kind === 'goal' ? 'Goal due' : x.kind === 'step' ? g.title : x.kind === 'reminder' ? `Reminder at ${clock(g.remind.time)}` : 'Weekly rhythm';
     const when = !showDate ? '' : late ? `<em class="late">was due ${short(x.date)}</em>, ` : x.date === t ? 'today, ' : `${fmt(x.date, { weekday: 'short' })} ${short(x.date)}, `;
+    if (x.kind === 'reminder') return `<li class="item">${BELL}<span>${esc(x.text)}<small>${when}${tag}, ${esc(whoName(g.who))}</small></span><i class="dot" style="--c:${color(g.who)}"></i></li>`;
     return `<li class="item ${x.done ? 'done' : ''}"><input type="checkbox" id="i-${esc([x.kind, g.id, x.step?.id || x.date].join('-'))}" data-act="tick-${x.kind}" data-id="${esc(g.id)}" data-step="${esc(x.step?.id || '')}" data-date="${x.date}" ${x.done ? 'checked' : ''} ${x.kind === 'session' && x.date > t ? 'disabled' : ''} aria-label="${esc(x.text)}"><span>${esc(x.text)}<small>${when}${esc(tag)}, ${esc(whoName(g.who))}</small></span><i class="dot" style="--c:${color(g.who)}"></i></li>`;
   }
 
@@ -97,11 +102,18 @@
       <div class="when ${late ? 'error' : 'soft'}">${g.stage === 'done' && g.doneOn ? 'Done ' + short(g.doneOn) : g.due ? (late ? 'Late, ' : 'Due ') + short(g.due) : g.ongoing ? 'Ongoing' : 'No due date'}</div>
       <select class="stage" id="stage-${id}" data-id="${id}" data-change="stage" aria-label="Stage of ${esc(g.title)}">${L.STAGES.map(s => `<option value="${s.id}" ${s.id === g.stage ? 'selected' : ''}>${s.name}</option>`).join('')}</select>
       <button class="ed" id="edit-${id}" data-act="edit" data-id="${id}">Edit</button></div>
-      ${open ? `<div class="plan"><h3>Steps to complete</h3><ul class="steps">${g.steps.map(s => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" id="s-${id}-${esc(s.id)}" data-act="tick-step" data-id="${id}" data-step="${esc(s.id)}" ${s.done ? 'checked' : ''} aria-label="${esc(s.text)}"><span>${esc(s.text)}</span>${s.due ? `<small>${short(s.due)}</small>` : ''}</li>`).join('')}</ul>
+      ${open ? `<div class="plan">${g.remind ? `<p class="soft">${BELL} ${remindText(g.remind)}</p>` : ''}<h3>Steps to complete</h3><ul class="steps">${g.steps.map(s => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" id="s-${id}-${esc(s.id)}" data-act="tick-step" data-id="${id}" data-step="${esc(s.id)}" ${s.done ? 'checked' : ''} aria-label="${esc(s.text)}"><span>${esc(s.text)}</span>${s.due ? `<small>${short(s.due)}</small>` : ''}</li>`).join('')}</ul>
         <form class="add" data-id="${id}"><input id="add-${id}" data-draft="${id}" value="${esc(ui.drafts[g.id] || '')}" maxlength="200" placeholder="${g.steps.length ? 'Next step' : 'What is the first step?'}" aria-label="New step for ${esc(g.title)}"><button>Add step</button></form>
         ${g.stage !== 'done' && !L.blocker(g, 'done') && L.progress(g) > 0 ? `<button class="finish ${pct === 100 ? 'primary' : ''}" data-act="finish" data-id="${id}">Mark goal done</button>` : ''}</div>` : ''}</article>`;
   }
 
+  function drawBanner() {
+    const t = now(), due = goals.filter(g => g.stage !== 'done' && L.hasReminder(g, t)).map(g => g.title);
+    $('review-today').hidden = !L.isReview(t);
+    $('goals-today').hidden = !due.length;
+    $('goals-today').textContent = 'Reminder today: ' + due.join(', ');
+    $('reminder').hidden = !L.isReview(t) && !due.length;
+  }
   function drawList() {
     const next = L.upNext(shown(), now()), t = now();
     const review = Array.from({ length: 7 }, (_, i) => L.addDays(t, i + 1)).find(L.isReview); // on the day itself the banner says it
@@ -118,7 +130,7 @@
 
   function drawCalendar() {
     const list = shown(), t = now(), m = ui.month;
-    const chip = x => `<span class="chip ${x.kind === 'goal' ? 'goal-due' : ''} ${x.done ? 'done' : ''}" style="--c:${color(x.goal.who)}">${esc(x.text)}</span>`;
+    const chip = x => `<span class="chip ${x.kind === 'goal' ? 'goal-due' : x.kind === 'reminder' ? 'bellchip' : ''} ${x.done ? 'done' : ''}" style="--c:${color(x.goal.who)}">${x.kind === 'reminder' ? BELL : ''}${esc(x.text)}</span>`;
     const dueIn = k => list.filter(g => g.due.startsWith(k)).length + list.flatMap(g => g.steps).filter(s => s.due.startsWith(k)).length;
     const items = L.itemsOn(list, ui.day);
     $('view-calendar').innerHTML = `<div class="calhead"><h2>${fmt(m + '-01', { month: 'long', year: 'numeric' })}</h2><button id="c-prev" data-act="month" data-n="-1">Previous</button><button id="c-today" data-act="today">Today</button><button id="c-next" data-act="month" data-n="1">Next</button><button id="c-sync" data-act="sync">Sync to my calendar</button></div>
@@ -150,7 +162,7 @@
     const v = view();
     for (const a of document.querySelectorAll('nav a')) a.hash === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
     for (const x of ['list', 'calendar', 'process']) $('view-' + x).hidden = x !== v;
-    drawHeader(); drawGroups(); $('reminder').hidden = !L.isReview(now());
+    drawHeader(); drawGroups(); drawBanner();
     ({ list: drawList, calendar: drawCalendar, process: drawProcess })[v]();
     for (const [s, x] of strips) { const n = document.querySelector(s); if (n) n.scrollLeft = x; }
     const again = id && !el.isConnected && $(id);
@@ -174,6 +186,23 @@
   const options = (list, chosen) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === chosen ? 'selected' : ''}>${esc(n)}</option>`).join('');
   function drawDays() { $('e-days').innerHTML = DAYS.map((d, i) => `<button type="button" id="day-${i}" data-act="weekday" data-i="${i}" aria-pressed="${form.days.includes(i)}">${d}</button>`).join(''); }
   function drawSteps() { $('e-steps').innerHTML = form.steps.map((s, i) => `<div class="srow"><input id="st-${i}" data-step-i="${i}" data-k="text" value="${esc(s.text)}" maxlength="200" placeholder="Step ${i + 1}" aria-label="Step ${i + 1}"><input type="date" id="sd-${i}" data-step-i="${i}" data-k="due" value="${s.due}" aria-label="Due date for step ${i + 1}"><button type="button" data-act="step-cut" data-i="${i}" aria-label="Remove step ${i + 1}">Remove</button></div>`).join(''); }
+  function readRemind() {
+    const every = $('e-remind').value;
+    return every ? { every, weekday: Number($('e-remind-day').value), time: $('e-remind-time').value || '10:00' } : null;
+  }
+  // The reminder as it would be saved. An unchanged one keeps its first date, so past reminders stay put.
+  function planRemind(f, g) {
+    if (!f.remind) return null;
+    const old = g?.remind, start = f.start || '2027-01-01';
+    const same = old && ['every', 'weekday', 'time'].every(k => old[k] === f.remind[k]) && g.start === f.start;
+    return { ...f.remind, from: same && old.from ? old.from : start > now() ? start : now() };
+  }
+  function drawRemind() {
+    const r = readRemind(), f = readForm();
+    $('l-remind-day').hidden = !r || r.every === 'day'; $('l-remind-time').hidden = !r;
+    $('remind-day-label').textContent = r && ['month', 'quarter'].includes(r.every) ? 'On the first' : 'On';
+    $('remind-first').textContent = r ? `First one: ${long(L.firstReminder({ start: f.start, remind: planRemind(f, form.id && byId(form.id)) }))} at ${clock(r.time)}` : '';
+  }
   function drawWho(who) {
     const known = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
     $('e-who').innerHTML = options(known.some(k => k[0] === who) ? known : [...known, [who, whoName(who)]], who);
@@ -184,29 +213,32 @@
     $('edit-title').textContent = id ? 'Edit goal' : 'New goal';
     $('e-title').value = f.title || ''; $('e-start').value = f.start || ''; $('e-due').value = f.due || ''; $('e-ongoing').checked = !!f.ongoing; $('e-due').disabled = !!f.ongoing;
     drawWho(f.who || ui.who || 'family');
+    $('e-remind').innerHTML = options([['', 'No reminder'], ...Object.entries(L.REPEATS)], f.remind?.every || '');
+    $('e-remind-day').innerHTML = options(LONG_DAYS.map((d, i) => [String(i), d]), String(f.remind?.weekday ?? 6));
+    $('e-remind-time').value = f.remind?.time || '10:00';
     $('e-area').innerHTML = options([['', 'None'], ...L.AREAS.map(a => [a, a])], f.area || '');
     $('e-delete').hidden = !id; $('e-error').textContent = '';
-    drawDays(); drawSteps();
+    drawDays(); drawSteps(); drawRemind();
   }
   function openGoal(id, error) {
     const g = byId(id); if (!g) return;
     fillForm(g, id); $('e-error').textContent = error || '';
     if (!$('edit').open) $('edit').showModal();
   }
-  const readForm = () => ({ title: $('e-title').value.trim(), who: $('e-who').value, area: $('e-area').value, start: $('e-start').value, due: $('e-ongoing').checked ? '' : $('e-due').value, ongoing: $('e-ongoing').checked, days: form.days, steps: form.steps });
+  const readForm = () => ({ title: $('e-title').value.trim(), who: $('e-who').value, area: $('e-area').value, start: $('e-start').value, due: $('e-ongoing').checked ? '' : $('e-due').value, ongoing: $('e-ongoing').checked, days: form.days, steps: form.steps, remind: readRemind() });
   function saveGoal() {
     const f = readForm();
     if (f.days.length && !f.due) f.ongoing = true;
     const g = form.id && byId(form.id), steps = f.steps.map(s => ({ ...s, text: s.text.trim() })).filter(s => s.text);
-    const start = f.start || '2027-01-01';
+    const start = f.start || '2027-01-01', remind = planRemind(f, g);
     const error = !f.title ? 'Give the goal a name.' : f.due && f.start && f.due < f.start ? 'The due date is before the start date.'
       : f.due && f.days.length && f.due < start ? 'A weekly rhythm starts on Jan 1, 2027 unless you set an earlier start date.'
-      : g && g.stage !== 'idea' && !f.due && !f.ongoing ? 'Goals past the idea stage need a due date, or Ongoing.' : form.id && !g ? 'Someone deleted this goal.' : '';
+      : g && g.stage !== 'idea' && !f.due && !f.ongoing ? 'Goals past the idea stage need a due date, or Ongoing.' : remind && f.due && L.firstReminder({ remind }) > f.due ? 'No reminder falls before the due date. Choose a more frequent one or another day.' : form.id && !g ? 'Someone deleted this goal.' : '';
     $('e-error').textContent = error;
     if (error) return;
     const map = {}, scheduled = f.due || f.ongoing;
     steps.forEach((s, i) => { map[s.id || mint('s')] = { text: s.text, due: s.due || null, order: i, ...(s.id ? {} : { done: null }) }; });
-    const data = { title: f.title, who: f.who, area: f.area, start: f.start || null, due: f.due || null, ongoing: f.ongoing, days: [...f.days].sort(), steps: map };
+    const data = { title: f.title, who: f.who, area: f.area, start: f.start || null, due: f.due || null, ongoing: f.ongoing, days: [...f.days].sort(), remind, steps: map };
     if (g) {
       for (const s of g.steps) if (!map[s.id]) map[s.id] = null;
       if (g.stage === 'done' && steps.some(s => !s.done)) Object.assign(data, { stage: 'doing', doneOn: null });
@@ -325,7 +357,7 @@
     const names = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
     const on = isOn(), off = cal.busy || !cal.fresh ? 'disabled' : '', chosen = cal.pick || cal.state?.calendarId;
     $('sync-body').innerHTML = `<fieldset><legend>Whose goals</legend><div class="ticks">${names.map(([id, n]) => `<label><input type="checkbox" id="sw-${esc(id)}" data-sync-who="${esc(id)}" ${cal.who.includes(id) ? 'checked' : ''} ${cal.busy ? 'disabled' : ''}>${esc(n)}</label>`).join('')}</div></fieldset>
-      ${cal.ready ? `<h3>Google Calendar</h3><p class="soft">${on ? `Syncing to “${esc(cal.state.name || 'your calendar')}”. Changes go across while someone who syncs has this page open.` : 'The monthly review, due dates, steps and weekly rhythms appear on the calendar you choose, and follow changes made here. Changes made in Google Calendar don’t come back.'}</p>
+      ${cal.ready ? `<h3>Google Calendar</h3><p class="soft">${on ? `Syncing to “${esc(cal.state.name || 'your calendar')}”. Changes go across while someone who syncs has this page open.` : 'Reminders, due dates, steps and weekly rhythms appear on the calendar you choose, and follow changes made here. Changes made in Google Calendar don’t come back.'}</p>
         ${cal.list ? `<label>Calendar<select id="sync-cal">${options(cal.list.map(c => [c.id, c.summary || c.id]), chosen)}</select></label><p class="soft">For a calendar your family shares, only one of you should sync, or everything shows twice.</p>` : ''}
         <div class="chips">${cal.list ? `<button class="primary" data-act="sync-start" ${off}>${on ? 'Save and sync' : 'Start syncing'}</button>` : `<button class="${on ? '' : 'primary'}" data-act="sync-connect" ${off}>${on ? 'Change calendar or goals' : 'Connect Google Calendar'}</button>`}
         ${on ? `<button data-act="sync-now" ${off}>Sync now</button>` : ''}${on || Object.values(cal.state?.events || {}).some(Boolean) ? `<button class="danger" data-act="sync-stop" ${off}>Stop and remove events</button>` : ''}</div>`
@@ -388,6 +420,7 @@
     else if (el.id === 'e-ongoing') $('e-due').disabled = el.checked;
     else if (d.syncWho) cal.who = el.checked ? [...cal.who, d.syncWho] : cal.who.filter(x => x !== d.syncWho);
     else if (el.id === 'sync-cal') cal.pick = el.value;
+    else if (['e-remind', 'e-remind-day', 'e-remind-time', 'e-start'].includes(el.id)) drawRemind();
     else if (d.draft) ui.drafts[d.draft] = el.value;
     else if (['q', 'f-stage', 'f-area', 'f-sort'].includes(el.id)) drawList();
   });

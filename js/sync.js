@@ -10,6 +10,8 @@
   const refOf = e => `goals2027.${e.key}.${hash(e.date + e.rule)}`; // a new date or rule is a new event
   const sigOf = e => hash(JSON.stringify([e.summary, e.note, e.date, e.rule, ...(e.time ? [e.time] : [])]));
 
+  const halfHourOn = e => { const d = new Date(`${e.date}T${e.time}:00Z`); d.setUTCMinutes(d.getUTCMinutes() + 30); return d.toISOString().slice(0, 19); };
+
   function plan(events, known = {}) {
     const wanted = new Map(events.map(e => [e.key, { ...e, ref: refOf(e), sig: sigOf(e) }])), out = { remove: [], create: [], update: [] };
     for (const [key, k] of Object.entries(known)) if (k && wanted.get(key)?.ref !== k.ref) out.remove.push({ key, ...k });
@@ -28,7 +30,7 @@
     const p = plan(events, known), midnight = d => d + 'T00:00:00';
     const body = e => ({
       calendarId, summary: e.summary, description: `${e.note ? e.note + '\n\n' : ''}From Family goals 2027\n${e.ref}`,
-      ...(e.time ? { startTime: `${e.date}T${e.time}:00`, endTime: `${e.date}T${e.time.slice(0, 2)}:30:00`, overrideReminders: [{ method: 'popup', minutes: 0 }] }
+      ...(e.time ? { startTime: `${e.date}T${e.time}:00`, endTime: halfHourOn(e), overrideReminders: [{ method: 'popup', minutes: 0 }] }
         : { startTime: midnight(e.date), endTime: midnight(L.addDays(e.date, 1)), allDay: true }),
       availability: 'AVAILABILITY_FREE', notificationLevel: 'NONE',
     });

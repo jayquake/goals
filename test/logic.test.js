@@ -102,3 +102,32 @@ test('monthly review is the first Saturday of all twelve months', () => {
   assert.match(ics, /DTSTART:20270102T100000\r\nDURATION:PT30M/);
   assert.match(ics, /BEGIN:VALARM/);
 });
+
+const remind = (every, more = {}) => goal({ due: null, ongoing: true, remind: { every, weekday: 6, time: '18:30', from: '2027-01-01', ...more } });
+const daysOf = g => { const out = []; for (let d = '2026-12-01'; d < '2028-03-01'; d = L.addDays(d, 1)) if (L.hasReminder(g, d)) out.push(d); return out; };
+test('reminder frequencies', () => {
+  assert.equal(daysOf(remind('day')).length, 365);
+  assert.equal(daysOf(remind('week')).length, 52);
+  assert.deepEqual(daysOf(remind('fortnight')).slice(0, 3), ['2027-01-02', '2027-01-16', '2027-01-30']);
+  assert.deepEqual(daysOf(remind('month')).slice(0, 2), ['2027-01-02', '2027-02-06']);
+  assert.deepEqual(daysOf(remind('quarter')), ['2027-01-02', '2027-04-03', '2027-07-03', '2027-10-02']);
+  assert.equal(daysOf(remind('month', { from: '2027-01-20' }))[0], '2027-02-06');
+  assert.deepEqual(daysOf(goal()), []);
+});
+test('reminders stop at the due date or when the goal is done', () => {
+  assert.equal(daysOf(goal({ due: '2027-03-01', remind: { every: 'month', weekday: 6, from: '2027-01-01' } })).length, 2);
+  assert.equal(daysOf({ ...remind('week'), stage: 'done', doneOn: '2027-01-10' }).length, 2);
+});
+test('calendar rule repeats exactly as often as the app shows', () => {
+  for (const every of Object.keys(L.REPEATS)) {
+    const g = remind(every), e = L.calendarEvents([g], () => 'Ana').find(x => x.key === 'g1_remind');
+    assert.equal(e.date, daysOf(g)[0]);
+    assert.equal(e.time, '18:30');
+    assert.ok(e.rule.endsWith(`COUNT=${daysOf(g).length}`), e.rule);
+  }
+});
+test('a daily reminder takes one line in up next, and damaged ones are ignored', () => {
+  assert.equal(L.upNext([remind('day')], '2027-01-05').length, 1);
+  assert.equal(goal({ remind: { every: 'constructor' } }).remind, null);
+  assert.equal(goal({ remind: { every: 'week', time: '99:99', weekday: 9 } }).remind.time, '10:00');
+});
