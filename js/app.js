@@ -65,6 +65,8 @@
     return `<li class="item ${x.done ? 'done' : ''}"><input type="checkbox" id="i-${esc([x.kind, g.id, x.step?.id || x.date].join('-'))}" data-act="tick-${x.kind}" data-id="${esc(g.id)}" data-step="${esc(x.step?.id || '')}" data-date="${x.date}" ${x.done ? 'checked' : ''} ${x.kind === 'session' && x.date > t ? 'disabled' : ''} aria-label="${esc(x.text)}"><span>${esc(x.text)}<small>${when}${esc(tag)}, ${esc(whoName(g.who))}</small></span><i class="dot" style="--c:${color(g.who)}"></i></li>`;
   }
 
+  const reviewRow = text => `<li class="item"><i class="dot" style="--c:var(--ink)"></i><span>${L.REVIEW}<small>${text}</small></span></li>`;
+
   const route = $('route'), routeLength = route.getTotalLength();
   const spot = m => route.getPointAtLength(routeLength * Math.min(1, m / L.SUMMIT));
   function drawHeader() {
@@ -101,8 +103,9 @@
   }
 
   function drawList() {
-    const next = L.upNext(shown(), now());
-    $('upnext').innerHTML = next.length ? `<h2>Up next</h2><ul>${next.slice(0, 6).map(x => itemRow(x, true)).join('')}</ul>${next.length > 6 ? `<p class="soft">And ${next.length - 6} more on the <a href="#calendar">calendar</a></p>` : ''}` : '';
+    const next = L.upNext(shown(), now()), t = now();
+    const review = Array.from({ length: 7 }, (_, i) => L.addDays(t, i + 1)).find(L.isReview); // on the day itself the banner says it
+    $('upnext').innerHTML = next.length || review ? `<h2>Up next</h2><ul>${review ? reviewRow(`${fmt(review, { weekday: 'short' })} ${short(review)}, for the whole family`) : ''}${next.slice(0, 6).map(x => itemRow(x, true)).join('')}</ul>${next.length > 6 ? `<p class="soft">And ${next.length - 6} more on the <a href="#calendar">calendar</a></p>` : ''}` : '';
     const q = $('q').value.trim().toLowerCase(), stage = $('f-stage').value, area = $('f-area').value;
     const sorts = { due: (a, b) => (a.stage === 'done') - (b.stage === 'done') || (a.due || '9999').localeCompare(b.due || '9999'), progress: (a, b) => L.progress(b) - L.progress(a), title: (a, b) => a.title.localeCompare(b.title), created: (a, b) => b.created - a.created };
     const rows = shown().filter(g => (!stage || g.stage === stage) && (!area || g.area === area) && (!q || [g.title, ...g.steps.map(s => s.text)].join('\n').toLowerCase().includes(q))).sort(sorts[$('f-sort').value]);
@@ -121,10 +124,10 @@
     $('view-calendar').innerHTML = `<div class="calhead"><h2>${fmt(m + '-01', { month: 'long', year: 'numeric' })}</h2><button id="c-prev" data-act="month" data-n="-1">Previous</button><button id="c-today" data-act="today">Today</button><button id="c-next" data-act="month" data-n="1">Next</button><button id="c-sync" data-act="sync">Sync to my calendar</button></div>
       <div class="months">${Array.from({ length: 12 }, (_, i) => { const k = `2027-${String(i + 1).padStart(2, '0')}`, n = dueIn(k); return `<button id="m-${k}" data-act="goto" data-m="${k}" aria-pressed="${k === m}">${fmt(k + '-01', { month: 'short' })}<small>${n ? n + ' due' : '–'}</small></button>`; }).join('')}</div>
       <div class="cal"><div class="grid">${DAYS.map(d => `<div class="dow">${d}</div>`).join('')}${L.monthGrid(m).map(d => {
-        const xs = L.itemsOn(list, d);
-        return `<button class="cell ${d.startsWith(m) ? '' : 'out'}" id="d-${d}" data-act="day" data-date="${d}" aria-pressed="${d === ui.day}" aria-label="${long(d)}, ${xs.length} ${xs.length === 1 ? 'item' : 'items'}"><b class="${d === t ? 'now' : ''}">${Number(d.slice(8))}</b>${xs.slice(0, xs.length > 3 ? 2 : 3).map(chip).join('')}${xs.length > 3 ? `<span class="more">${xs.length - 2} more</span>` : ''}<span class="dots">${xs.slice(0, 4).map(x => `<i class="dot" style="--c:${color(x.goal.who)}"></i>`).join('')}</span></button>`;
+        const xs = L.itemsOn(list, d), review = L.isReview(d), n = xs.length + review, room = n > 3 ? 2 - review : 3;
+        return `<button class="cell ${d.startsWith(m) ? '' : 'out'}" id="d-${d}" data-act="day" data-date="${d}" aria-pressed="${d === ui.day}" aria-label="${long(d)}, ${n} ${n === 1 ? 'item' : 'items'}"><b class="${d === t ? 'now' : ''}">${Number(d.slice(8))}</b>${review ? `<span class="chip goal-due" style="--c:var(--ink)">${L.REVIEW}</span>` : ''}${xs.slice(0, room).map(chip).join('')}${n > 3 ? `<span class="more">${n - 2} more</span>` : ''}<span class="dots">${review ? '<i class="dot" style="--c:var(--ink)"></i>' : ''}${xs.slice(0, 4).map(x => `<i class="dot" style="--c:${color(x.goal.who)}"></i>`).join('')}</span></button>`;
       }).join('')}</div>
-      <aside class="day"><h3>${long(ui.day)}</h3>${items.length ? `<ul>${items.map(x => itemRow(x)).join('')}</ul>` : '<p class="soft">Nothing planned.</p>'}<button id="c-add" data-act="new" data-due="${ui.day}">Add a goal due this day</button></aside></div>`;
+      <aside class="day"><h3>${long(ui.day)}</h3>${items.length || L.isReview(ui.day) ? `<ul>${L.isReview(ui.day) ? reviewRow('First Saturday of the month, for the whole family') : ''}${items.map(x => itemRow(x)).join('')}</ul>` : '<p class="soft">Nothing planned.</p>'}<button id="c-add" data-act="new" data-due="${ui.day}">Add a goal due this day</button></aside></div>`;
   }
 
   function drawProcess() {
@@ -147,7 +150,7 @@
     const v = view();
     for (const a of document.querySelectorAll('nav a')) a.hash === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
     for (const x of ['list', 'calendar', 'process']) $('view-' + x).hidden = x !== v;
-    drawHeader(); drawGroups();
+    drawHeader(); drawGroups(); $('reminder').hidden = !L.isReview(now());
     ({ list: drawList, calendar: drawCalendar, process: drawProcess })[v]();
     for (const [s, x] of strips) { const n = document.querySelector(s); if (n) n.scrollLeft = x; }
     const again = id && !el.isConnected && $(id);
@@ -171,13 +174,16 @@
   const options = (list, chosen) => list.map(([v, n]) => `<option value="${esc(v)}" ${v === chosen ? 'selected' : ''}>${esc(n)}</option>`).join('');
   function drawDays() { $('e-days').innerHTML = DAYS.map((d, i) => `<button type="button" id="day-${i}" data-act="weekday" data-i="${i}" aria-pressed="${form.days.includes(i)}">${d}</button>`).join(''); }
   function drawSteps() { $('e-steps').innerHTML = form.steps.map((s, i) => `<div class="srow"><input id="st-${i}" data-step-i="${i}" data-k="text" value="${esc(s.text)}" maxlength="200" placeholder="Step ${i + 1}" aria-label="Step ${i + 1}"><input type="date" id="sd-${i}" data-step-i="${i}" data-k="due" value="${s.due}" aria-label="Due date for step ${i + 1}"><button type="button" data-act="step-cut" data-i="${i}" aria-label="Remove step ${i + 1}">Remove</button></div>`).join(''); }
+  function drawWho(who) {
+    const known = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
+    $('e-who').innerHTML = options(known.some(k => k[0] === who) ? known : [...known, [who, whoName(who)]], who);
+  }
   function fillForm(f, id) {
     form.id = id || null; form.days = [...(f.days || [])]; form.steps = (f.steps || []).map(s => ({ ...s }));
     if (!form.steps.length && !id) form.steps = [{ text: '', due: '' }];
     $('edit-title').textContent = id ? 'Edit goal' : 'New goal';
     $('e-title').value = f.title || ''; $('e-start').value = f.start || ''; $('e-due').value = f.due || ''; $('e-ongoing').checked = !!f.ongoing; $('e-due').disabled = !!f.ongoing;
-    const who = f.who || ui.who || 'family', known = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
-    $('e-who').innerHTML = options(known.some(k => k[0] === who) ? known : [...known, [who, whoName(who)]], who);
+    drawWho(f.who || ui.who || 'family');
     $('e-area').innerHTML = options([['', 'None'], ...L.AREAS.map(a => [a, a])], f.area || '');
     $('e-delete').hidden = !id; $('e-error').textContent = '';
     drawDays(); drawSteps();
@@ -234,7 +240,7 @@
 
   /* ---- personal calendars ---- */
   const GOOGLE = 'Google Calendar', tab = mint('t');
-  const eventsFor = who => L.calendarEvents(goals.filter(g => who.includes(g.who)), whoName);
+  const eventsFor = who => [...(who.length ? [L.reviewEvent] : []), ...L.calendarEvents(goals.filter(g => who.includes(g.who)), whoName)];
   // `state` is private to the viewer: which calendar, whose goals, and which events were made there.
   const cal = { mcp: null, doc: null, state: null, list: null, who: ['family'], pick: '', busy: false, paused: false, note: '', ready: false, timer: 0 };
 
@@ -319,7 +325,7 @@
     const names = [['family', 'Family'], ...people.map(p => [p.id, p.name])];
     const on = isOn(), off = cal.busy || !cal.fresh ? 'disabled' : '', chosen = cal.pick || cal.state?.calendarId;
     $('sync-body').innerHTML = `<fieldset><legend>Whose goals</legend><div class="ticks">${names.map(([id, n]) => `<label><input type="checkbox" id="sw-${esc(id)}" data-sync-who="${esc(id)}" ${cal.who.includes(id) ? 'checked' : ''} ${cal.busy ? 'disabled' : ''}>${esc(n)}</label>`).join('')}</div></fieldset>
-      ${cal.ready ? `<h3>Google Calendar</h3><p class="soft">${on ? `Syncing to “${esc(cal.state.name || 'your calendar')}”. Changes go across while someone who syncs has this page open.` : 'Due dates, steps and weekly rhythms appear on the calendar you choose, and follow changes made here. Changes made in Google Calendar don’t come back.'}</p>
+      ${cal.ready ? `<h3>Google Calendar</h3><p class="soft">${on ? `Syncing to “${esc(cal.state.name || 'your calendar')}”. Changes go across while someone who syncs has this page open.` : 'The monthly review, due dates, steps and weekly rhythms appear on the calendar you choose, and follow changes made here. Changes made in Google Calendar don’t come back.'}</p>
         ${cal.list ? `<label>Calendar<select id="sync-cal">${options(cal.list.map(c => [c.id, c.summary || c.id]), chosen)}</select></label><p class="soft">For a calendar your family shares, only one of you should sync, or everything shows twice.</p>` : ''}
         <div class="chips">${cal.list ? `<button class="primary" data-act="sync-start" ${off}>${on ? 'Save and sync' : 'Start syncing'}</button>` : `<button class="${on ? '' : 'primary'}" data-act="sync-connect" ${off}>${on ? 'Change calendar or goals' : 'Connect Google Calendar'}</button>`}
         ${on ? `<button data-act="sync-now" ${off}>Sync now</button>` : ''}${on || Object.values(cal.state?.events || {}).some(Boolean) ? `<button class="danger" data-act="sync-stop" ${off}>Stop and remove events</button>` : ''}</div>`
@@ -410,6 +416,7 @@
     onData(data) {
       const before = loaded && new Map(goals.map(g => [g.id, g.stage])), camp = L.camp(L.points(goals)).index;
       ({ goals, people } = data); loaded = true; cal.fresh = data.fresh;
+      if ($('edit').open) drawWho($('e-who').value); // names can arrive after the form was reopened
       render(); syncSoon();
       if (!before) return;
       const met = goals.find(g => g.stage === 'done' && g.doneOn === now() && before.has(g.id) && before.get(g.id) !== 'done');

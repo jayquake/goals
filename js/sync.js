@@ -8,7 +8,7 @@
 
   function hash(s) { let h = 5381; for (const c of s) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); }
   const refOf = e => `goals2027.${e.key}.${hash(e.date + e.rule)}`; // a new date or rule is a new event
-  const sigOf = e => hash(JSON.stringify([e.summary, e.note, e.date, e.rule]));
+  const sigOf = e => hash(JSON.stringify([e.summary, e.note, e.date, e.rule, ...(e.time ? [e.time] : [])]));
 
   function plan(events, known = {}) {
     const wanted = new Map(events.map(e => [e.key, { ...e, ref: refOf(e), sig: sigOf(e) }])), out = { remove: [], create: [], update: [] };
@@ -28,7 +28,9 @@
     const p = plan(events, known), midnight = d => d + 'T00:00:00';
     const body = e => ({
       calendarId, summary: e.summary, description: `${e.note ? e.note + '\n\n' : ''}From Family goals 2027\n${e.ref}`,
-      startTime: midnight(e.date), endTime: midnight(L.addDays(e.date, 1)), allDay: true, availability: 'AVAILABILITY_FREE', notificationLevel: 'NONE',
+      ...(e.time ? { startTime: `${e.date}T${e.time}:00`, endTime: `${e.date}T${e.time.slice(0, 2)}:30:00`, overrideReminders: [{ method: 'popup', minutes: 0 }] }
+        : { startTime: midnight(e.date), endTime: midnight(L.addDays(e.date, 1)), allDay: true }),
+      availability: 'AVAILABILITY_FREE', notificationLevel: 'NONE',
     });
     async function find(ref, date) {
       let pageToken;

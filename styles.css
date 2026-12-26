@@ -39,6 +39,8 @@ nav a:hover{text-decoration:underline}nav a[aria-current]{background:#fff;color:
 main{max-width:1240px;margin:auto;padding:20px 16px 90px}
 #status{color:var(--soft);font-size:15px;margin-top:32px}
 
+#reminder{background:var(--ink);color:var(--bg);border-radius:8px;padding:14px 18px;margin-bottom:14px}
+
 /* who: progress and filter in one */
 #groups{display:flex;gap:10px;overflow-x:auto;padding:3px 3px 10px}
 #groups button{flex:1 0 150px;text-align:left;padding:10px 14px;background:var(--panel);border-color:transparent}

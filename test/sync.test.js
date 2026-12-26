@@ -60,3 +60,9 @@ test('an event deleted by hand comes back when its goal changes', async () => {
   await w.sync([goal({ title: 'New name' })]);
   assert.ok(w.cal.size >= 2);
 });
+test('the monthly review is a timed event with a notification, made once', async () => {
+  const w = world(), run = () => S.run({ events: [L.reviewEvent], known: w.known, calendarId: 'c', call: w.call, save: w.save });
+  await run(); assert.equal(await run(), 0);
+  const [e] = w.cal.values();
+  assert.deepEqual([e.startTime, e.endTime, e.allDay, e.overrideReminders], ['2027-01-02T10:00:00', '2027-01-02T10:30:00', undefined, [{ method: 'popup', minutes: 0 }]]);
+});

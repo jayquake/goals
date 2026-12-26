@@ -166,6 +166,12 @@
     return out;
   }
 
+  // The family reminder: go through the goals together on the first Saturday of every month of 2027.
+  const REVIEW = 'Monthly goal review';
+  const isReview = d => d.startsWith('2027-') && weekday(d) === 6 && Number(d.slice(8)) <= 7;
+  const reviewEvent = { key: 'review', date: '2027-01-02', time: '10:00', rule: 'RRULE:FREQ=MONTHLY;BYDAY=1SA;COUNT=12',
+    summary: REVIEW, note: 'See what is done, what is stuck and what comes next.' };
+
   // Late items first, then the coming week.
   function upNext(goals, now, days = 7) {
     const late = goals.filter(g => g.stage !== 'done').flatMap(g => [
@@ -215,13 +221,16 @@
   function toICS(events, now = new Date()) {
     const stamp = now.toISOString().replace(/[-:]|\.\d+/g, ''), compact = d => d.replace(/-/g, '');
     const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Goals 2027//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Family goals 2027'];
+    const when = e => (e.time ? [`DTSTART:${compact(e.date)}T${e.time.replace(':', '')}00`, 'DURATION:PT30M']
+      : [`DTSTART;VALUE=DATE:${compact(e.date)}`, `DTEND;VALUE=DATE:${compact(addDays(e.date, 1))}`]);
+    const alarm = e => (e.time ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(e.summary)}`, 'TRIGGER:PT0M', 'END:VALARM'] : []);
     for (const e of events) lines.push('BEGIN:VEVENT', `UID:${e.key}@goals-2027`, `DTSTAMP:${stamp}`,
-      `DTSTART;VALUE=DATE:${compact(e.date)}`, `DTEND;VALUE=DATE:${compact(addDays(e.date, 1))}`, `SUMMARY:${icsText(e.summary)}`,
-      ...(e.note ? [`DESCRIPTION:${icsText(e.note)}`] : []), 'TRANSP:TRANSPARENT', ...(e.rule ? [e.rule] : []), 'END:VEVENT');
+      ...when(e), `SUMMARY:${icsText(e.summary)}`,
+      ...(e.note ? [`DESCRIPTION:${icsText(e.note)}`] : []), 'TRANSP:TRANSPARENT', ...(e.rule ? [e.rule] : []), ...alarm(e), 'END:VEVENT');
     return [...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
   }
 
   const api = { STAGES, AREAS, GOAL_POINTS, CAMPS, SUMMIT, STEP_POINTS, CHECKIN_POINTS, today, addDays, addMonths, weekday, daysBetween, toUTC,
-    merge, inverse, normalize, stageIndex, blocker, progress, percent, normalizePerson, groups, points, camp, streak, bestStreak, badges, hasSession, itemsOn, upNext, monthGrid, calendarEvents, toICS };
+    merge, inverse, normalize, stageIndex, blocker, progress, percent, normalizePerson, groups, points, camp, streak, bestStreak, badges, hasSession, REVIEW, isReview, reviewEvent, itemsOn, upNext, monthGrid, calendarEvents, toICS };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(globalThis);

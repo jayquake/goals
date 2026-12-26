@@ -6,7 +6,7 @@ A goal tracker for the family. Every goal belongs to one person or the whole fam
 - **Calendar**: due dates, step dates and weekly rhythms, with ticking off by day
 - **Process**: Idea → Planned → In progress → Done, by dragging or with buttons. Each stage has an entry rule
 
-A goal has a due date or is ongoing
+A goal has a due date or is ongoing. The family's monthly goal review falls on the first Saturday of each month
 
 Steps (+15 m), check-ins (+5 m) and finished goals (+100 m) climb a 2,027 m mountain. Finishing a goal sets off confetti.
 

@@ -93,3 +93,12 @@ test('an idea with weekly days and no due date is on the calendar at once', () =
   assert.deepEqual(['2027-01-02', '2027-01-03', '2027-01-05'].map(d => L.itemsOn([g], d).length), [0, 1, 1]);
   assert.equal(L.calendarEvents([g], () => 'Reut')[0].date, '2027-01-03');
 });
+test('monthly review is the first Saturday of all twelve months', () => {
+  const days = []; for (let d = '2026-12-01'; d < '2028-02-01'; d = L.addDays(d, 1)) if (L.isReview(d)) days.push(d);
+  assert.equal(days.length, 12);
+  assert.deepEqual([days[0], days[1], days[4], days[11]], ['2027-01-02', '2027-02-06', '2027-05-01', '2027-12-04']);
+  assert.equal(L.reviewEvent.date, days[0]);
+  const ics = L.toICS([L.reviewEvent]);
+  assert.match(ics, /DTSTART:20270102T100000\r\nDURATION:PT30M/);
+  assert.match(ics, /BEGIN:VALARM/);
+});
