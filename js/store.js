@@ -1,15 +1,65 @@
 /* Where goals are kept. Hosted as a Claude artifact: the page's shared database, live for everyone
-   who can open it. Anywhere else: this browser's localStorage. Both hold one record per goal
+   who can open it. On a website: the family's Supabase records, for people who signed in and joined.
+   Opened as a file: this browser's localStorage. All hold one record per goal
    and one per family member, in two collections: 'goals' and 'people'. */
-globalThis.createStore = function ({ onData, onStatus, onError }) {
+globalThis.createStore = function ({ onData, onStatus, onError, onGate }) {
   const { merge, normalize, normalizePerson } = Logic, KEY = 'goals-2027';
   let raw = { goals: {}, people: {} };
-  let fresh = !globalThis.claude?.use; // false until the server, not a cached copy, has answered
+  const cloud = !globalThis.claude?.use && globalThis.CLOUD && location.protocol.startsWith('http');
+  let fresh = !globalThis.claude?.use && !cloud; // false until the server, not a cached copy, has answered
   const emit = () => onData({
     fresh,
     goals: Object.entries(raw.goals).map(([id, g]) => normalize(id, g)),
     people: Object.entries(raw.people).map(([id, p]) => normalizePerson(id, p)).sort((a, b) => a.order - b.order),
   });
+
+  if (cloud) {
+    let sb = null, busy = 0, timer = 0;
+    const later = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
+    const load = async () => {
+      if (busy) return; // the last write to finish loads again
+      const { data, error } = await sb.from('goals_records').select('kind,id,data');
+      if (busy) return;
+      if (error) return onStatus('Can’t reach your goals. They will load when the connection is back.');
+      raw = { ...raw, goals: {}, people: {} };
+      for (const r of data) raw[r.kind][r.id] = r.data;
+      fresh = true; onStatus('Shared with your family'); emit();
+    };
+    const queues = {}; // one write at a time per record
+    const write = (kind, id, change, run) => {
+      const path = `${kind}/${id}`; change(); emit(); busy++;
+      queues[path] = (queues[path] || Promise.resolve()).then(run).then(r => { if (r.error || r.data === false) throw r; })
+        .catch(() => onError('Not saved. Check your connection and try again.')).finally(() => { busy--; later(); });
+    };
+    // Say where this person stands: signed out, signed in without a family, or in.
+    const enter = async code => {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return onGate('out');
+      if (code) await sb.rpc('goals_join', { code });
+      const { data, error } = await sb.from('goals_members').select('feed,family_id').maybeSingle();
+      if (error) return onStatus('Can’t reach your goals. Reload to try again.');
+      if (!data) return onGate('outside');
+      raw.member = data; onGate('in'); onStatus('Loading goals…'); await load();
+      sb.channel('goals').on('postgres_changes', { event: '*', schema: 'public', table: 'goals_records' }, later).subscribe();
+      addEventListener('online', later);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); });
+    };
+    const started = new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/supabase.js'; s.onload = ok; s.onerror = no; document.head.append(s);
+    }).then(() => { sb = supabase.createClient(CLOUD.url, CLOUD.key, { auth: { detectSessionInUrl: false } }); });
+    started.catch(() => onStatus('The page did not load fully. Reload to try again.'));
+    return {
+      enter: async code => { await started; return enter(code); },
+      signIn: async (email, password, isNew) => { await started; return (await sb.auth[isNew ? 'signUp' : 'signInWithPassword']({ email, password })).error; },
+      signOut: async () => { await sb.auth.signOut({ scope: 'local' }); location.reload(); },
+      invite: async () => (await sb.from('goals_families').select('invite').single()).data?.invite,
+      feed: () => raw.member && `${CLOUD.url}/functions/v1/goals-feed?key=${raw.member.feed}`,
+      put: (kind, id, data) => write(kind, id, () => { raw[kind][id] = data; }, () => sb.from('goals_records').upsert({ family_id: raw.member.family_id, kind, id, data })),
+      patch: (kind, id, p) => { if (raw[kind][id]) write(kind, id, () => { raw[kind][id] = merge(raw[kind][id], p); }, () => sb.rpc('goals_patch', { k: kind, record: id, patch: p })); },
+      remove: (kind, id) => write(kind, id, () => { delete raw[kind][id]; }, () => sb.from('goals_records').delete().match({ kind, id })),
+    };
+  }
 
   if (!globalThis.claude?.use) {
     const load = () => { raw = { goals: {}, people: {}, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; };

@@ -391,10 +391,67 @@
         ${cal.list ? `<label>Calendar<select id="sync-cal">${options(cal.list.map(c => [c.id, c.summary || c.id]), chosen)}</select></label><p class="soft">For a calendar your family shares, only one of you should sync, or everything shows twice.</p>` : ''}
         <div class="chips">${cal.list ? `<button class="primary" data-act="sync-start" ${off}>${on ? 'Save and sync' : 'Start syncing'}</button>` : `<button class="${on ? '' : 'primary'}" data-act="sync-connect" ${off}>${on ? 'Change calendar or goals' : 'Connect Google Calendar'}</button>`}
         ${on ? `<button data-act="sync-now" ${off}>Sync now</button>` : ''}${on || Object.values(cal.state?.events || {}).some(Boolean) ? `<button class="danger" data-act="sync-stop" ${off}>Stop and remove events</button>` : ''}</div>`
+        : store.feed ? feedHelp()
         : `<p class="soft">Live Google Calendar sync works on the shared page in Claude, for accounts that can use connectors there.</p>`}
       <p role="status">${esc(cal.note)}</p>
-      <h3>Apple, Outlook and others</h3><p class="soft">Download a calendar file and import it. It is a copy from today, so download it again after big changes.</p>
+      <h3>${store.feed ? 'Calendar file' : 'Apple, Outlook and others'}</h3><p class="soft">Download a calendar file and import it. It is a copy from today, so download it again after big changes.</p>
       <div class="chips"><button data-act="ics">Download calendar file</button><button data-act="close">Close</button></div>`;
+  }
+
+  // The online version gives each person a private address their calendar app can follow.
+  function feedUrl() {
+    const all = ['family', ...people.map(p => p.id)];
+    return store.feed() + (all.every(id => cal.who.includes(id)) ? '' : `&who=${cal.who.map(encodeURIComponent).join(',')}`);
+  }
+  function feedHelp() {
+    if (!store.feed() || !cal.who.length) return '<p class="soft">Choose whose goals to follow.</p>';
+    const webcal = feedUrl().replace(/^https/, 'webcal');
+    return `<h3>Follow in your calendar</h3><p class="soft">Do this once and changes made here keep coming across. Google can take up to a day to pick them up. Each of you does this with your own calendar.</p>
+      <div class="chips"><a class="button primary" target="_blank" rel="noopener" href="https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcal)}">Add to Google Calendar</a><a class="button" href="${esc(webcal)}">Add to Apple Calendar</a><button data-act="feed-copy">Copy address</button></div>
+      <p class="soft">Use a computer for Google; its phone app can’t add calendars this way, but shows them afterwards. Keep the address private: anyone who has it can read these goals.</p>`;
+  }
+  const copy = async (text, done) => {
+    try { await navigator.clipboard.writeText(text); toast(done); } catch { prompt('Copy this:', text); }
+  };
+
+  /* ---- signing in, on the online version only ---- */
+  const INVITE = 'goals-2027-invite', gate = { state: '', isNew: false };
+  function takeInvite() {
+    const code = location.hash.match(/^#join=([0-9a-f-]{36})$/i)?.[1];
+    if (code) { try { localStorage.setItem(INVITE, code); } catch { /* used now, just not remembered */ } gate.code = code; history.replaceState(null, '', location.pathname); }
+    else { try { gate.code = localStorage.getItem(INVITE); } catch { gate.code = null; } }
+  }
+  function drawGate() {
+    const out = gate.state !== 'outside';
+    $('gate').hidden = gate.state === 'in'; $('account').hidden = gate.state !== 'in';
+    document.body.classList.toggle('gated', gate.state !== 'in');
+    $('gate-form').hidden = !gate.state;
+    if (gate.state === 'in') return;
+    $('gate-title').textContent = !out ? 'You need an invite link' : gate.isNew ? 'Create your account' : 'Sign in';
+    $('gate-text').textContent = !out ? 'You are signed in, but not in a family yet. Open the invite link someone in your family sent you.'
+      : gate.code ? 'You’re invited. Create an account, or sign in if you already have one, and you’ll join your family.' : 'Goals are private to your family. New here? Ask your family for the invite link.';
+    $('gate-fields').hidden = !out; $('g-go').hidden = !out;
+    $('g-go').textContent = gate.isNew ? 'Create account' : 'Sign in';
+    $('g-other').textContent = !out ? 'Sign out' : gate.isNew ? 'I have an account' : 'Create an account';
+    $('g-password').autocomplete = gate.isNew ? 'new-password' : 'current-password';
+  }
+  function onGate(state) {
+    if (state === 'out' && gate.code) gate.isNew = true;
+    if (state === 'in') { try { localStorage.removeItem(INVITE); } catch { /* nothing kept */ } }
+    gate.state = state; $('status').textContent = ''; drawGate();
+  }
+  async function submitGate() {
+    const email = $('g-email').value.trim(), password = $('g-password').value;
+    $('g-error').textContent = !/^\S+@\S+$/.test(email) ? 'Enter your email address.' : password.length < (gate.isNew ? 8 : 1) ? (gate.isNew ? 'Use at least 8 characters for the password.' : 'Enter your password.') : '';
+    if ($('g-error').textContent) return;
+    $('g-go').disabled = true;
+    try {
+      const e = await store.signIn(email, password, gate.isNew);
+      if (e) $('g-error').textContent = e.code === 'invalid_credentials' ? 'That email and password don’t match an account.'
+        : e.code === 'user_already_exists' ? 'That email already has an account. Choose “I have an account” and sign in.' : e.code === 'weak_password' ? 'Choose a stronger password.' : 'That didn’t work. Check your connection and try again.';
+      else { $('g-password').value = ''; await store.enter(gate.code); }
+    } catch { $('g-error').textContent = 'That didn’t work. Check your connection and try again.'; }
+    $('g-go').disabled = false;
   }
 
   async function exportCalendar() {
@@ -432,7 +489,11 @@
     goto: d => { ui.month = d.m; ui.day = d.m + '-01'; render(); },
     today: () => { ui.day = now(); ui.month = ui.day.slice(0, 7); render(); },
     day: d => { ui.day = d.date; ui.month = d.date.slice(0, 7); render(); },
-    ics: exportCalendar, sync: () => { drawSync(); $('sync').showModal(); },
+    'feed-copy': () => copy(feedUrl(), 'Calendar address copied'),
+    invite: async () => { const code = await store.invite(); if (code) copy(`${location.origin}${location.pathname}#join=${code}`, 'Invite link copied. Send it only to family'); else toast('Couldn’t get the link. Try again.'); },
+    'sign-out': () => store.signOut(),
+    'gate-mode': () => { if (gate.state === 'outside') return store.signOut(); gate.isNew = !gate.isNew; $('g-error').textContent = ''; drawGate(); },
+    ics: exportCalendar, sync: () => { if (store.feed && !cal.opened) { cal.opened = true; cal.who = ['family', ...people.map(p => p.id)]; } drawSync(); $('sync').showModal(); },
     'sync-connect': connect, 'sync-start': startSync, 'sync-stop': stopSync,
     'sync-now': () => { cal.paused = false; return syncNow(); },
     weekday: d => { const i = Number(d.i); form.days = form.days.includes(i) ? form.days.filter(x => x !== i) : [...form.days, i]; if (form.days.length && !$('e-due').value) { $('e-ongoing').checked = true; $('e-due').disabled = true; } drawDays(); $('day-' + i).focus(); },
@@ -462,6 +523,7 @@
   document.addEventListener('change', e => { if (e.target.dataset.change === 'stage') { move(byId(e.target.dataset.id), e.target.value); render(); } });
   document.addEventListener('submit', e => {
     e.preventDefault();
+    if (e.target.id === 'gate-form') return submitGate();
     if (e.target.id === 'form') return saveGoal();
     if (e.target.id === 'family-form') return saveFamily();
     const g = byId(e.target.dataset.id), text = (ui.drafts[g.id] || '').trim();
@@ -474,7 +536,7 @@
   document.addEventListener('dragover', e => { const c = e.target.closest?.('.col'); for (const x of document.querySelectorAll('.col.over')) if (x !== c) x.classList.remove('over'); if (dragged && c) { e.preventDefault(); c.classList.add('over'); } });
   document.addEventListener('drop', e => { const c = e.target.closest?.('.col'), g = byId(dragged); if (c && g) { e.preventDefault(); move(g, c.dataset.stage); } });
   document.addEventListener('dragend', () => { dragged = null; for (const x of document.querySelectorAll('.col.over')) x.classList.remove('over'); });
-  addEventListener('hashchange', render);
+  addEventListener('hashchange', () => { if (/^#join=/.test(location.hash) && store.enter) location.reload(); else render(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); }); // a tab left open overnight picks up the new day
 
   /* ---- start ---- */
@@ -494,8 +556,10 @@
     },
     onStatus: text => { $('status').textContent = text; },
     onError: text => toast(text),
+    onGate,
   });
   render();
+  if (store.enter) { takeInvite(); drawGate(); $('status').textContent = 'Loading…'; store.enter(gate.code).catch(() => {}); }
   startCalendar().catch(() => {}); // without it, the calendar file still works
 
   // When hosted, a new version reloads the page: carry the open form and filters across.

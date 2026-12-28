@@ -16,7 +16,9 @@ Each goal can also have its own reminder: daily, weekly, every two weeks, monthl
 
 ## Run it
 
-There is nothing to install or build. Open `index.html` in a browser.
+**Online:** https://jayquake.github.io/goals/. Goals are private to people who joined with the family's invite link.
+
+On a computer there is nothing to install or build. Open `index.html` in a browser.
 
 ```bash
 npm test
@@ -24,10 +26,23 @@ npm test
 
 ## Where goals are saved
 
+- **Online**: in Supabase, live for everyone in the family. The project is set in `js/config.js`.
 - **Opened from this folder**: only in that browser (`localStorage`).
 - **Published as a Claude artifact**: in the page's shared database, live for everyone with access. The page must declare `db`, `user`, `downloads`, and `mcp` for `Google Calendar` with `list_calendars`, `list_events`, `create_event`, `update_event` and `delete_event`.
 
-Google Calendar sync only runs on the published page, one way (goals to calendar), and while a syncing person has the page open. The `.ics` download works everywhere.
+Online, each person subscribes their own calendar to a private address (Calendar → Sync to my calendar). Google decides how often it refreshes, sometimes only daily.
+
+In the Claude artifact, Google Calendar sync runs one way (goals to calendar), and while a syncing person has the page open. The `.ics` download works everywhere.
+
+## Putting it online
+
+1. Run `supabase/schema.sql` in the Supabase SQL editor, then create the family: `insert into public.goals_families default values returning invite;`
+2. Deploy `supabase/functions/goals-feed` with JWT checking off. It checks its own secret.
+3. In the repository's **Settings → Pages**, set **Source** to **GitHub Actions**. Every push to `main` then tests and deploys.
+
+The invite link is the site address followed by `#join=` and the invite code. **Copy invite link** at the bottom of the page gives it too. Anyone with it can join, so don't post it. To replace it: `update public.goals_families set invite = gen_random_uuid();`
+
+A forgotten password has to be reset in the Supabase dashboard, because the project only sends email to its own team.
 
 ## Code
 
@@ -36,4 +51,7 @@ Google Calendar sync only runs on the published page, one way (goals to calendar
 | `js/logic.js` | Rules: dates, stages, percent, points, streaks, calendar events |
 | `js/sync.js` | Google Calendar sync without duplicates |
 | `js/store.js` | Saving, in the browser or the shared database |
+| `js/config.js` | Which Supabase project the online version uses |
+| `supabase/` | Database rules and the calendar feed |
+| `vendor/supabase.js` | supabase-js 2.121.0, unmodified |
 | `js/app.js` | Screens and events |

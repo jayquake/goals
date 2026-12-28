@@ -7,6 +7,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="theme-color" content="#14294a">
 </head>
 <body>
 <header>
@@ -35,6 +39,18 @@
   <button class="primary" data-act="new">New goal</button>
 </div>
 <main>
+  <section id="gate" hidden>
+    <form id="gate-form" novalidate>
+      <h2 id="gate-title">Sign in</h2>
+      <p id="gate-text"></p>
+      <div id="gate-fields">
+        <label>Email<input type="email" id="g-email" autocomplete="email"></label>
+        <label>Password<input type="password" id="g-password" autocomplete="current-password"></label>
+      </div>
+      <p id="g-error" class="error" role="alert"></p>
+      <div class="actions"><button type="button" id="g-other" data-act="gate-mode"></button><button class="primary" id="g-go">Sign in</button></div>
+    </form>
+  </section>
   <div id="reminder" hidden><p id="review-today"><b>Today is your monthly goal review.</b> Sit down together: what is done, what is stuck, what comes next?</p><p id="goals-today"></p></div>
   <section id="groups" aria-label="Progress by person"></section>
   <section id="view-list" hidden>
@@ -51,6 +67,7 @@
   <section id="view-calendar" hidden></section>
   <section id="view-process" hidden></section>
   <p id="status" role="status"></p>
+  <div id="account" class="chips" hidden><button data-act="invite">Copy invite link</button><button data-act="sign-out">Sign out</button></div>
 </main>
 
 <dialog id="edit" aria-labelledby="edit-title">
@@ -109,6 +126,7 @@
 
 <script src="js/logic.js"></script>
 <script src="js/sync.js"></script>
+<script src="js/config.js"></script>
 <script src="js/store.js"></script>
 <script src="js/app.js"></script>
 </body>
