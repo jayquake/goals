@@ -427,10 +427,10 @@
     document.body.classList.toggle('gated', gate.state !== 'in');
     $('gate-form').hidden = !gate.state;
     if (gate.state === 'in') return;
-    $('gate-title').textContent = !out ? 'You need an invite link' : gate.isNew ? 'Create your account' : 'Sign in';
-    $('gate-text').textContent = !out ? 'You are signed in, but not in a family yet. Open the invite link someone in your family sent you.'
+    $('gate-title').textContent = !out ? 'This account isn’t in the family' : gate.isNew ? 'Create your account' : 'Sign in';
+    $('gate-text').textContent = !out ? 'Only the family’s own email addresses can open these goals. Sign out, then use the right one.'
       : gate.code ? 'You’re invited. Create an account, or sign in if you already have one, and you’ll join your family.' : 'Goals are private to your family. New here? Ask your family for the invite link.';
-    $('gate-fields').hidden = !out; $('g-go').hidden = !out;
+    $('gate-fields').hidden = !out; $('gate-google').hidden = !out || !gate.google; $('g-go').hidden = !out;
     $('g-go').textContent = gate.isNew ? 'Create account' : 'Sign in';
     $('g-other').textContent = !out ? 'Sign out' : gate.isNew ? 'I have an account' : 'Create an account';
     $('g-password').autocomplete = gate.isNew ? 'new-password' : 'current-password';
@@ -439,6 +439,17 @@
     if (state === 'out' && gate.code) gate.isNew = true;
     if (state === 'in') { try { localStorage.removeItem(INVITE); } catch { /* nothing kept */ } }
     gate.state = state; $('status').textContent = ''; drawGate();
+  }
+  // Start the online version, finishing a Google sign-in if we have just come back from one.
+  async function startOnline() {
+    const back = new URLSearchParams(location.search), code = back.get('code');
+    takeInvite(); drawGate(); $('status').textContent = 'Loading…';
+    store.hasGoogle().then(on => { gate.google = on; drawGate(); }).catch(() => {}); // email still works
+    let failed = back.has('error');
+    if (code || failed) history.replaceState(null, '', location.pathname);
+    if (code) failed = Boolean(await store.finishGoogle(code));
+    await store.enter(gate.code);
+    if (failed && gate.state === 'out') $('g-error').textContent = 'Google sign-in didn’t finish. Try again, or use your email and password.';
   }
   async function submitGate() {
     const email = $('g-email').value.trim(), password = $('g-password').value;
@@ -490,7 +501,7 @@
     today: () => { ui.day = now(); ui.month = ui.day.slice(0, 7); render(); },
     day: d => { ui.day = d.date; ui.month = d.date.slice(0, 7); render(); },
     'feed-copy': () => copy(feedUrl(), 'Calendar address copied'),
-    invite: async () => { const code = await store.invite(); if (code) copy(`${location.origin}${location.pathname}#join=${code}`, 'Invite link copied. Send it only to family'); else toast('Couldn’t get the link. Try again.'); },
+    google: async () => { if (await store.google().catch(() => true)) $('g-error').textContent = 'That didn’t work. Check your connection and try again.'; },
     'sign-out': () => store.signOut(),
     'gate-mode': () => { if (gate.state === 'outside') return store.signOut(); gate.isNew = !gate.isNew; $('g-error').textContent = ''; drawGate(); },
     ics: exportCalendar, sync: () => { if (store.feed && !cal.opened) { cal.opened = true; cal.who = ['family', ...people.map(p => p.id)]; } drawSync(); $('sync').showModal(); },
@@ -559,7 +570,7 @@
     onGate,
   });
   render();
-  if (store.enter) { takeInvite(); drawGate(); $('status').textContent = 'Loading…'; store.enter(gate.code).catch(() => {}); }
+  if (store.enter) startOnline().catch(() => {});
   startCalendar().catch(() => {}); // without it, the calendar file still works
 
   // When hosted, a new version reloads the page: carry the open form and filters across.

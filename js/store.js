@@ -47,13 +47,16 @@ globalThis.createStore = function ({ onData, onStatus, onError, onGate }) {
     const started = new Promise((ok, no) => {
       const s = document.createElement('script');
       s.src = 'vendor/supabase.js'; s.onload = ok; s.onerror = no; document.head.append(s);
-    }).then(() => { sb = supabase.createClient(CLOUD.url, CLOUD.key, { auth: { detectSessionInUrl: false } }); });
+    }).then(() => { sb = supabase.createClient(CLOUD.url, CLOUD.key, { auth: { detectSessionInUrl: false, flowType: 'pkce' } }); });
     started.catch(() => onStatus('The page did not load fully. Reload to try again.'));
     return {
       enter: async code => { await started; return enter(code); },
       signIn: async (email, password, isNew) => { await started; return (await sb.auth[isNew ? 'signUp' : 'signInWithPassword']({ email, password })).error; },
+      // Google works once it is switched on in Supabase; until then the button stays hidden.
+      hasGoogle: async () => (await (await fetch(`${CLOUD.url}/auth/v1/settings`, { headers: { apikey: CLOUD.key } })).json()).external?.google === true,
+      google: async () => { await started; return (await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } })).error; },
+      finishGoogle: async code => { await started; return (await sb.auth.exchangeCodeForSession(code)).error; },
       signOut: async () => { await sb.auth.signOut({ scope: 'local' }); location.reload(); },
-      invite: async () => (await sb.from('goals_families').select('invite').single()).data?.invite,
       feed: () => raw.member && `${CLOUD.url}/functions/v1/goals-feed?key=${raw.member.feed}`,
       put: (kind, id, data) => write(kind, id, () => { raw[kind][id] = data; }, () => sb.from('goals_records').upsert({ family_id: raw.member.family_id, kind, id, data })),
       patch: (kind, id, p) => { if (raw[kind][id]) write(kind, id, () => { raw[kind][id] = merge(raw[kind][id], p); }, () => sb.rpc('goals_patch', { k: kind, record: id, patch: p })); },

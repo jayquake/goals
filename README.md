@@ -16,7 +16,7 @@ Each goal can also have its own reminder: daily, weekly, every two weeks, monthl
 
 ## Run it
 
-**Online:** https://jayquake.github.io/goals/. Goals are private to people who joined with the family's invite link.
+**Online:** https://jayquake.github.io/goals/. Only email addresses on the family's list can join, and they need the invite link the first time.
 
 On a computer there is nothing to install or build. Open `index.html` in a browser.
 
@@ -36,11 +36,13 @@ In the Claude artifact, Google Calendar sync runs one way (goals to calendar), a
 
 ## Putting it online
 
-1. Run `supabase/schema.sql` in the Supabase SQL editor, then create the family: `insert into public.goals_families default values returning invite;`
+1. Run `supabase/schema.sql` in the Supabase SQL editor, then add the family and its email addresses with the two statements at the top of that file.
 2. Deploy `supabase/functions/goals-feed` with JWT checking off. It checks its own secret.
 3. In the repository's **Settings → Pages**, set **Source** to **GitHub Actions**. Every push to `main` then tests and deploys.
 
-The invite link is the site address followed by `#join=` and the invite code. **Copy invite link** at the bottom of the page gives it too. Anyone with it can join, so don't post it. To replace it: `update public.goals_families set invite = gen_random_uuid();`
+The invite link is the site address followed by `#join=` and the invite code. It only works for emails in `goals_emails`. To replace it: `update public.goals_families set invite = gen_random_uuid();`
+
+**Continue with Google** appears by itself once the Google provider is switched on in Supabase (Authentication → Sign In / Providers). It needs an OAuth web client from Google Cloud with the callback `https://bffwiqssacxedytwjztk.supabase.co/auth/v1/callback`, and the site address under Authentication → URL Configuration → Redirect URLs.
 
 A forgotten password has to be reset in the Supabase dashboard, because the project only sends email to its own team.
 

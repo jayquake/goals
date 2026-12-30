@@ -2,8 +2,10 @@
 -- so it can share a Supabase project with another app.
 --
 -- Anyone may be able to create an account in the project, so an account alone shows nothing.
--- People get in with their family's secret invite code. Families are made by hand:
---   insert into public.goals_families default values returning invite;
+-- To get in, a person needs their family's secret invite code and an email on its list.
+-- Families and emails are added by hand:
+--   insert into public.goals_families default values returning id, invite;
+--   insert into public.goals_emails (email, family_id) values ('lower@case.email', '<family id>');
 
 create table if not exists public.goals_families (
   id uuid primary key default gen_random_uuid(),
@@ -26,6 +28,14 @@ create table if not exists public.goals_records (
   primary key (family_id, kind, id)
 );
 
+create table if not exists public.goals_emails (
+  email text primary key check (email = lower(email)),
+  family_id uuid not null references public.goals_families (id) on delete cascade
+);
+create index if not exists goals_emails_family on public.goals_emails (family_id);
+alter table public.goals_emails enable row level security; -- no policies: only the functions here read it
+revoke all on public.goals_emails from anon, authenticated;
+
 -- The signed-in person's family, or null.
 create or replace function public.goals_family() returns uuid
 language sql stable security definer set search_path = '' as
@@ -47,13 +57,16 @@ revoke all on public.goals_families, public.goals_members, public.goals_records 
 grant select on public.goals_families, public.goals_members to authenticated;
 grant select, insert, update, delete on public.goals_records to authenticated;
 
--- Join with an invite code. Someone already in a family stays in it.
+-- Join with an invite code and an email on the family's list. Someone already in a family stays in it.
 create or replace function public.goals_join(code uuid) returns boolean
 language plpgsql security definer set search_path = '' as $$
 begin
   if auth.uid() is null then return false; end if;
   insert into public.goals_members (user_id, family_id)
-    select auth.uid(), f.id from public.goals_families f where f.invite = code
+    select u.id, f.id from auth.users u
+      join public.goals_emails e on e.email = lower(u.email)
+      join public.goals_families f on f.id = e.family_id and f.invite = code
+    where u.id = auth.uid()
     on conflict (user_id) do nothing;
   return exists (select 1 from public.goals_members where user_id = auth.uid());
 end $$;
